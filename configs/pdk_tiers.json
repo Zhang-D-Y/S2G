@@ -1,0 +1,46 @@
+{
+  "schema": "cross_r2g.pdk_tiers.v1",
+  "platforms": {
+    "nangate45": {
+      "node_nm": 45,
+      "device_class": "planar_bulk",
+      "nominal_vdd": 1.1,
+      "evaluation_tier": "open_strict_signoff",
+      "signoff_gates": ["openrcx", "opensta", "klayout_drc", "klayout_lvs"],
+      "reference_inv_candidates": ["INV_X1"]
+    },
+    "sky130hd": {
+      "node_nm": 130,
+      "device_class": "planar_bulk",
+      "nominal_vdd": 1.8,
+      "evaluation_tier": "open_strict_signoff",
+      "signoff_gates": ["openrcx", "opensta", "magic_or_klayout_drc", "netgen_lvs"],
+      "reference_inv_candidates": ["sky130_fd_sc_hd__inv_1"]
+    },
+    "sky130hs": {
+      "node_nm": 130,
+      "device_class": "planar_bulk",
+      "nominal_vdd": 1.8,
+      "evaluation_tier": "open_strict_signoff",
+      "signoff_gates": ["openrcx", "opensta", "klayout_sibling_drc", "netgen_lvs"],
+      "reference_inv_candidates": ["sky130_fd_sc_hs__inv_1"]
+    },
+    "gf180": {
+      "node_nm": 180,
+      "device_class": "planar_bulk",
+      "nominal_vdd": 5.0,
+      "evaluation_tier": "open_strict_signoff",
+      "signoff_gates": ["rcx", "opensta", "gf180_foundry_drc", "netgen_lvs"],
+      "reference_inv_candidates": ["gf180mcu_fd_sc_mcu7t5v0__inv_1", "gf180mcu_fd_sc_mcu9t5v0__inv_1"]
+    },
+    "asap7": {
+      "node_nm": 7,
+      "device_class": "finfet",
+      "nominal_vdd": 0.70,
+      "evaluation_tier": "advanced_node_pnr_transfer",
+      "signoff_gates_without_calibre": ["tritonroute_drt_drc", "setrc_or_openrcx", "opensta_ps"],
+      "signoff_gates_with_calibre": ["calibre_r1p7_drc", "calibre_r1p7_lvs", "opensta_ps"],
+      "reference_inv_candidates": ["INVx1_ASAP7_75t_R"]
+    }
+  }
+}

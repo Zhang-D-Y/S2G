@@ -1,0 +1,13 @@
+{
+  "schema": "cross_r2g.paths.v2",
+  "toolchain_prefix": "/path/to/r2g-env",
+  "toolchain_env_sh": "/path/to/r2g-env/env.sh",
+  "agent_r2g_root": "/path/to/agent-r2g",
+  "def_graph_skill": "/path/to/agent-r2g/r2g-skills/def-graph",
+  "signoff_loop_skill": "/path/to/agent-r2g/r2g-skills/signoff-loop",
+  "eda_install_skill": "/path/to/agent-r2g/r2g-skills/eda-install",
+  "dataset_roots": [
+    "./data"
+  ],
+  "runs_root": "./runs"
+}
