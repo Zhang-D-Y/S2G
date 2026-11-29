@@ -1,0 +1,186 @@
+{
+  "anchors": {
+    "asap7": {
+      "fo4_delay_ns": 0.019565,
+      "gcell_pitch_um": 0.54,
+      "inv1_area_um2": 0.04374,
+      "inv1_input_cap_ff": 0.619928,
+      "num_routing_layers": 9,
+      "platform": "asap7",
+      "reference_cell": "INVx1_ASAP7_75t_R",
+      "vdd_v": 0.7,
+      "wire_rc_per_pitch_ns": 1.6332e-06,
+      "z_pdk": [
+        -1.359121,
+        -0.267606,
+        -0.207659,
+        -1.70852,
+        0.9,
+        -4.07844
+      ]
+    },
+    "gf180": {
+      "fo4_delay_ns": 0.248039,
+      "gcell_pitch_um": 8.4,
+      "inv1_area_um2": 8.7808,
+      "inv1_input_cap_ff": 4.736,
+      "num_routing_layers": 5,
+      "platform": "gf180",
+      "reference_cell": "gf180mcu_fd_sc_mcu7t5v0__inv_1",
+      "vdd_v": 5.0,
+      "wire_rc_per_pitch_ns": 2.155e-06,
+      "z_pdk": [
+        0.943534,
+        0.924279,
+        0.675412,
+        -0.60548,
+        0.5,
+        -5.061073
+      ]
+    },
+    "nangate45": {
+      "fo4_delay_ns": 0.021978,
+      "gcell_pitch_um": 2.1,
+      "inv1_area_um2": 0.532,
+      "inv1_input_cap_ff": 1.70023,
+      "num_routing_layers": 10,
+      "platform": "nangate45",
+      "reference_cell": "INV_X1",
+      "vdd_v": 1.1,
+      "wire_rc_per_pitch_ns": 1.6377e-06,
+      "z_pdk": [
+        -0.274088,
+        0.322219,
+        0.230508,
+        -1.658012,
+        1.0,
+        -4.127754
+      ]
+    },
+    "sky130hd": {
+      "fo4_delay_ns": 0.080294,
+      "gcell_pitch_um": 6.9,
+      "inv1_area_um2": 3.7536,
+      "inv1_input_cap_ff": 2.302,
+      "num_routing_layers": 6,
+      "platform": "sky130hd",
+      "reference_cell": "sky130_fd_sc_hd__inv_1",
+      "vdd_v": 1.8,
+      "wire_rc_per_pitch_ns": 9.8945e-06,
+      "z_pdk": [
+        0.574448,
+        0.838849,
+        0.362105,
+        -1.095317,
+        0.6,
+        -3.909289
+      ]
+    },
+    "sky130hs": {
+      "fo4_delay_ns": 0.072085,
+      "gcell_pitch_um": 7.2,
+      "inv1_area_um2": 4.7952,
+      "inv1_input_cap_ff": 2.95,
+      "num_routing_layers": 6,
+      "platform": "sky130hs",
+      "reference_cell": "sky130_fd_sc_hs__inv_1",
+      "vdd_v": 1.8,
+      "wire_rc_per_pitch_ns": 8.6254e-06,
+      "z_pdk": [
+        0.680807,
+        0.857332,
+        0.469822,
+        -1.142155,
+        0.6,
+        -3.922066
+      ]
+    }
+  },
+  "collateral_bindings": {
+    "asap7": {
+      "cap_unit_ff_scale": 1.0,
+      "liberty_paths": [
+        "OpenROAD-flow-scripts/flow/platforms/asap7/lib/NLDM/asap7sc7p5t_INVBUF_RVT_TT_nldm_220122.lib.gz"
+      ],
+      "liberty_sha256s": [
+        "8d6db2c2f83c3c162be54a5e102b2d379fcaaaef2db5f0b1d4152c395d01fea1"
+      ],
+      "platform": "asap7",
+      "resolved_supply_voltage_v": 0.7,
+      "set_rc_path": "OpenROAD-flow-scripts/flow/platforms/asap7/setRC.tcl",
+      "set_rc_sha256": "57201ff6b8de69b78656845d4c1ab303ba32613900496bc319e8b3bdb419b7fb",
+      "tech_lef_path": "OpenROAD-flow-scripts/flow/platforms/asap7/lef/asap7_tech_1x_201209.lef",
+      "tech_lef_sha256": "7694bf4f8ef2f9745e4579f454788a0cf048e8605320f32d1d83ec540ed4ca41",
+      "time_unit_ns_scale": 0.001
+    },
+    "gf180": {
+      "cap_unit_ff_scale": 1000.0,
+      "liberty_paths": [
+        "OpenROAD-flow-scripts/flow/platforms/gf180/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib.gz"
+      ],
+      "liberty_sha256s": [
+        "63ae3cc65f05fca282b9e84eb77d576315c514da636cc1e9b14279a4a6de7ef6"
+      ],
+      "platform": "gf180",
+      "resolved_supply_voltage_v": 5.0,
+      "set_rc_path": "OpenROAD-flow-scripts/flow/platforms/gf180/setRC.tcl",
+      "set_rc_sha256": "6be67945e3c76ffcb2d8bebd9c17c8996f9d40ce91d8cda2be00605e5ad90539",
+      "tech_lef_path": "OpenROAD-flow-scripts/flow/platforms/gf180/lef/gf180mcu_5LM_1TM_9K_7t_tech.lef",
+      "tech_lef_sha256": "1879c1fac203baae3bc647176e7f7d0c9e9b8f04dcf5be7ff94f52c9e058f1e7",
+      "time_unit_ns_scale": 1.0
+    },
+    "nangate45": {
+      "cap_unit_ff_scale": 1.0,
+      "liberty_paths": [
+        "OpenROAD-flow-scripts/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib"
+      ],
+      "liberty_sha256s": [
+        "8d540a4d4cf6d09d27c87ad067857a9c0c2eeb023ab7a56e058cd3113db4e9b1"
+      ],
+      "platform": "nangate45",
+      "resolved_supply_voltage_v": 1.1,
+      "set_rc_path": "OpenROAD-flow-scripts/flow/platforms/nangate45/setRC.tcl",
+      "set_rc_sha256": "521df813bf4da9d7400df33e3f680c9a328cc720830dbfca1188083741503fa5",
+      "tech_lef_path": "OpenROAD-flow-scripts/flow/platforms/nangate45/lef/NangateOpenCellLibrary.tech.lef",
+      "tech_lef_sha256": "a9694ec4f6c47c1ec6c351cbbe8299e3c870887f06958620510d75620aaa9dcc",
+      "time_unit_ns_scale": 1.0
+    },
+    "sky130hd": {
+      "cap_unit_ff_scale": 1000.0,
+      "liberty_paths": [
+        "OpenROAD-flow-scripts/flow/platforms/sky130hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib"
+      ],
+      "liberty_sha256s": [
+        "ec0e1067a35c8bf20b11e58d1e8ac53326067e4dac84a125cc1b917a3518d0d9"
+      ],
+      "platform": "sky130hd",
+      "resolved_supply_voltage_v": 1.8,
+      "set_rc_path": "OpenROAD-flow-scripts/flow/platforms/sky130hd/setRC.tcl",
+      "set_rc_sha256": "6aeade350bf498177ea61506db8849a064a71848b05c18ad6a6e1fc5d62c962a",
+      "tech_lef_path": "OpenROAD-flow-scripts/flow/platforms/sky130hd/lef/sky130_fd_sc_hd.tlef",
+      "tech_lef_sha256": "8e99b4e8b016db0713029ebcae6b2cc2aedd9c2c49682e2f23521dd0b1a2085e",
+      "time_unit_ns_scale": 1.0
+    },
+    "sky130hs": {
+      "cap_unit_ff_scale": 1000.0,
+      "liberty_paths": [
+        "OpenROAD-flow-scripts/flow/platforms/sky130hs/lib/sky130_fd_sc_hs__tt_025C_1v80.lib"
+      ],
+      "liberty_sha256s": [
+        "0d10dd4e30a628ef692020af757593121eb4b93e69ee2a6f4f16d8630cfe3aeb"
+      ],
+      "platform": "sky130hs",
+      "resolved_supply_voltage_v": 1.8,
+      "set_rc_path": "OpenROAD-flow-scripts/flow/platforms/sky130hs/setRC.tcl",
+      "set_rc_sha256": "4bebdc2b5cbc894ca86f52dc17e16127de2fc75f056a2f7781e718c51c392d8e",
+      "tech_lef_path": "OpenROAD-flow-scripts/flow/platforms/sky130hs/lef/sky130_fd_sc_hs.tlef",
+      "tech_lef_sha256": "64f35bec460085db0d4f2b62ceaad6f0f8eb3c9d216fb0dc5125357a805a1f1c",
+      "time_unit_ns_scale": 1.0
+    }
+  },
+  "generated_at": "2026-11-29T05:33:53Z",
+  "note": "Reference corner anchors; per-run active PVT corners (e.g. GF180 BC 5.5V) are resolved dynamically via extract_run_bound_pdk_anchor.",
+  "schema": "cross_r2g.pdk_anchors.v2",
+  "strict_no_fallback": true,
+  "tracks_per_gcell": 15
+}

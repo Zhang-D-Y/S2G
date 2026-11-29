@@ -11,7 +11,7 @@ if str(REPO_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from cross_r2g.adapters import BoundPaths
-from cross_r2g.pdk import DEFAULT_APPROX_ANCHORS
+from cross_r2g.pdk import load_pdk_anchors
 
 
 def main() -> int:
@@ -40,6 +40,15 @@ def main() -> int:
             "exists": Path(val).exists() if val else False,
         }
 
+    anchors = load_pdk_anchors()
+    anchors_file = paths.repo_root / "configs" / "pdk_anchors.json"
+    discovered_4stage_dirs = sorted({
+        p.parents[2]
+        for r in paths.dataset_roots
+        if r.exists()
+        for p in r.rglob("stages/floorplan/heterograph.pt")
+    })
+
     report = {
         "cross_r2g_root": str(paths.repo_root),
         "standalone_from_legacy_s2g": True,
@@ -51,10 +60,16 @@ def main() -> int:
             tool_status[k]["exists"]
             for k in ("ORFS_ROOT", "OPENROAD_EXE", "YOSYS_EXE", "IVERILOG_EXE", "VVP_EXE", "KLAYOUT_CMD", "R2G_GRAPH_PYTHON")
         ),
+        "pdk_anchors_frozen_file": {
+            "path": str(anchors_file),
+            "exists": anchors_file.is_file(),
+        },
+        "discovered_four_stage_samples": len(discovered_4stage_dirs),
         "configured_pdks": {
             pdk: {
                 "evaluation_tier": meta["evaluation_tier"],
-                "anchor_ready": pdk in DEFAULT_APPROX_ANCHORS,
+                "anchor_ready": pdk in anchors,
+                "reference_cell": anchors[pdk].reference_cell if pdk in anchors else "",
             }
             for pdk, meta in tiers.items()
         },

@@ -1,10 +1,20 @@
-"""Stage-graph triage and escalation policies."""
-from .policy import StageRiskAssessment, TriageAction, TriageDecision, TriageThresholds, decide_stage3_triage
+"""Stage-3 counterfactual triage policies and paired action-value evaluators."""
+from .policy import (
+    CounterfactualArmOutcome,
+    StageRiskAssessment,
+    TriageAction,
+    TriageDecision,
+    TriageThresholds,
+    decide_stage3_triage,
+    evaluate_paired_action_arms,
+)
 
 __all__ = [
-    "TriageAction",
+    "CounterfactualArmOutcome",
     "StageRiskAssessment",
-    "TriageThresholds",
+    "TriageAction",
     "TriageDecision",
+    "TriageThresholds",
     "decide_stage3_triage",
+    "evaluate_paired_action_arms",
 ]

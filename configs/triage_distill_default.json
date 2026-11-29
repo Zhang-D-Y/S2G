@@ -1,0 +1,33 @@
+{
+  "schema": "cross_r2g.triage_distill_config.v1",
+  "model": {
+    "hidden_dim": 96,
+    "num_layers": 3,
+    "dropout": 0.1,
+    "use_film": true,
+    "image_in_channels": 0
+  },
+  "training": {
+    "seed": 42,
+    "batch_size": 4,
+    "teacher_epochs": 30,
+    "student_epochs": 30,
+    "lr": 0.001,
+    "weight_decay": 0.0001,
+    "grad_clip_norm": 2.0,
+    "lambda_sup": 1.0,
+    "lambda_feat": 1.0,
+    "lambda_soft": 1.0
+  },
+  "triage": {
+    "tau_clean": 0.20,
+    "tau_intrinsic": 0.65,
+    "min_slack_margin_fo4": 0.0,
+    "max_backend_attempts": 2
+  },
+  "funnel": {
+    "max_route_risk": 0.35,
+    "max_area_inflation_ratio": 1.25,
+    "top_k": 1
+  }
+}

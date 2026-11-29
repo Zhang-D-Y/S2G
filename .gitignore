@@ -6,6 +6,9 @@ docs/
 !/runs/.gitkeep
 /checkpoints/
 configs/paths.local.json
+*.tar.gz
+*.tgz
+*.zip
 
 # Generated reports, EDA temporaries, and Python caches
 __pycache__/

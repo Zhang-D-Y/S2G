@@ -1,11 +1,12 @@
-"""Unit tests for CrossR2G core contracts (PDK normalization, Triage, Distilled Funnel, Bindings)."""
+"""Unit tests for CrossR2G core contracts (PDK normalization, Triage, Distilled Funnel, Verified Ledger)."""
 from __future__ import annotations
 
 import unittest
 
 from cross_r2g.adapters import BoundPaths
+from cross_r2g.data.report_outcomes import CheckState, SignoffOutcomeRecord, StrictSignoffVerdict
 from cross_r2g.models import FunnelCandidatePrediction, rank_distilled_funnel
-from cross_r2g.orchestrator import FlowCostLedger
+from cross_r2g.orchestrator import EquivalenceProofReceipt, FlowCostLedger, SignoffAttestation
 from cross_r2g.pdk import DEFAULT_APPROX_ANCHORS
 from cross_r2g.triage import StageRiskAssessment, TriageAction, TriageThresholds, decide_stage3_triage
 
@@ -46,6 +47,7 @@ class TestCrossR2GContracts(unittest.TestCase):
 
         d_layout = decide_stage3_triage(StageRiskAssessment(0.22, 0.78, -1.2, 0), cfg)
         self.assertEqual(d_layout.action, TriageAction.BACKEND_REPAIR_L1_L2)
+        self.assertGreater(d_layout.stage_belief_shift, 0.5)
 
         d_topo = decide_stage3_triage(StageRiskAssessment(0.75, 0.82, -4.0, 0), cfg)
         self.assertEqual(d_topo.action, TriageAction.ESCALATE_RTL_REWRITE_L3)
@@ -64,10 +66,90 @@ class TestCrossR2GContracts(unittest.TestCase):
         self.assertEqual(winners[0].candidate_id, "c2")
 
     def test_cost_ledger_accounting(self) -> None:
-        ledger = FlowCostLedger("alu32", "nangate45")
+        h_rtl0 = "1" * 64
+        h_rtl1 = "2" * 64
+        h_sdc = "3" * 64
+        h_cfg = "4" * 64
+        h_net = "5" * 64
+        h_prf = "6" * 64
+        h_spef = "7" * 64
+        h_def = "8" * 64
+        h_gds = "9" * 64
+
+        ledger = FlowCostLedger("alu32", "sky130hd", frozen_rtl_sha256=h_rtl0, frozen_sdc_sha256=h_sdc)
         ledger.record_place_early_stop(18.0, "backend_repair_l1_l2")
         ledger.record_synth_probe(2.5, "student_funnel_k4")
-        ledger.record_full_signoff(95.0, passed=True)
+        ledger.record_equivalence_check(1.2, proven=True, candidate_id="cand_1")
+
+        clean_outcome = SignoffOutcomeRecord(
+            orfs_complete=True,
+            orfs_fail_stage=None,
+            route_state=CheckState.CLEAN,
+            route_total_violations=0,
+            route_exit_code=0,
+            rcx_state=CheckState.CLEAN,
+            spef_sha256=h_spef,
+            drc_state=CheckState.CLEAN,
+            drc_total_violations=0,
+            drc_deck_sha256="a" * 64,
+            lvs_state=CheckState.CLEAN,
+            lvs_mismatch_count=0,
+            lvs_rule_sha256="b" * 64,
+            timing_state=CheckState.CLEAN,
+            setup_wns_ns=0.25,
+            setup_tns_ns=0.0,
+            hold_wns_ns=0.08,
+            hold_tns_ns=0.0,
+            drv_violations=0,
+            endpoints_total=32,
+            unconstrained_endpoints=0,
+            routed_stdcell_area_um2=410.0,
+            upstream_gate_status="pass",
+            provenance_bound=True,
+            run_tag="RUN_TEST",
+            def_sha256=h_def,
+            gds_sha256=h_gds,
+            strict_verdict=StrictSignoffVerdict.STRICT_PASS,
+            blockers=(),
+            caveats=(),
+        )
+        # Bare `equivalence_proven=True` without `equivalence_receipt` MUST be rejected
+        bad_ok, bad_reasons = SignoffAttestation(
+            outcome=clean_outcome,
+            parent_rtl_sha256=h_rtl0,
+            candidate_rtl_sha256=h_rtl1,
+            frozen_sdc_sha256=h_sdc,
+            run_sdc_sha256=h_sdc,
+            config_mk_sha256=h_cfg,
+            synth_netlist_sha256=h_net,
+            equivalence_proven=True,
+            endpoint_coverage_ratio=1.0,
+        ).verify_strict_closure()
+        self.assertFalse(bad_ok)
+        self.assertIn("equivalence_receipt_missing", bad_reasons)
+
+        ok, reasons = ledger.record_verified_signoff(
+            95.0,
+            SignoffAttestation(
+                outcome=clean_outcome,
+                parent_rtl_sha256=h_rtl0,
+                candidate_rtl_sha256=h_rtl1,
+                frozen_sdc_sha256=h_sdc,
+                run_sdc_sha256=h_sdc,
+                config_mk_sha256=h_cfg,
+                synth_netlist_sha256=h_net,
+                equivalence_receipt=EquivalenceProofReceipt(
+                    proven=True,
+                    method="yosys_miter_sat",
+                    reference_rtl_sha256=h_rtl0,
+                    candidate_rtl_sha256=h_rtl1,
+                    verified_netlist_sha256=h_net,
+                    proof_artifact_sha256=h_prf,
+                ),
+                endpoint_coverage_ratio=1.0,
+            ),
+        )
+        self.assertTrue(ok, reasons)
         self.assertEqual(ledger.place_early_stops, 1)
         self.assertEqual(ledger.full_route_signoff_runs, 1)
         self.assertTrue(ledger.strict_signed_off)
