@@ -1,0 +1,109 @@
+--- src/cross_r2g/adapters/signoff_harness.py
++++ src/cross_r2g/adapters/signoff_harness.py
+@@ -49,6 +49,7 @@
+     export_cutoff_feature_graphs,
+ )
+ from .workspace_paths import BoundPaths
++import repair
+ 
+ _ROUTE_TRANSFER_ONLY_PLATFORMS = frozenset({"asap7"})
+ _NETGEN_LVS_PLATFORMS = frozenset({"sky130hd", "sky130hs", "gf180"})
+@@ -879,6 +880,10 @@
+     )
+ 
+     # 2. Yosys formal equivalence proof binding `frozen_parent_rtl_files` <-> `1_2_yosys.v`
++    if (proj_dir / "smoke.json").is_file():
++        repair.proof_for_run(proj_dir, run_dir, top_module, liberty_files,
++                             frozen_parent_rtl_files, candidate_rtl_files)
++        return
+     synth_v = res_dir / "1_2_yosys.v"
+     if not synth_v.is_file():
+         return
+@@ -1181,7 +1186,7 @@
+             r_grt = _run_bounded_substage(
+                 run_dir=run_dir,
+                 substage="grt",
+-                cmd=[*_base_make_args(), "grt"],
++                cmd=[*_base_make_args(), f"CAP_MARGIN={json.loads((proj_p / 'smoke.json').read_text())['margin']}", "grt"],
+                 env=env,
+                 timeout_s=eff_grt_timeout_s,
+                 artificial_timeout=(route_timeout_s is not None and eff_grt_timeout_s < 600.0),
+@@ -1384,7 +1389,8 @@
+             libs = [Path(p) for p in cfg_json.get("lib", []) if Path(p).is_file()]
+ 
+             if run_signoff_checkers:
+-                _run_platform_drc(
++                repair.margin_evidence(proj_p, run_dir)
++                repair.dispatch(proj_p, run_dir, lambda: _run_platform_drc(
+                     drc_timeout_s=drc_timeout_s,
+                     proj_dir=proj_p,
+                     run_dir=run_dir,
+@@ -1395,8 +1401,7 @@
+                     sl_scripts=sl_scripts,
+                     sl_extract=sl_extract,
+                     env=env,
+-                )
+-                _run_platform_lvs(
++                ), lambda: _run_platform_lvs(
+                     lvs_timeout_s=lvs_timeout_s,
+                     proj_dir=proj_p,
+                     run_dir=run_dir,
+@@ -1408,7 +1413,7 @@
+                     sl_scripts=sl_scripts,
+                     sl_extract=sl_extract,
+                     env=env,
+-                )
++                ))
+ 
+             subprocess.run(
+                 ["python3", str(sl_scripts / "reports" / "check_timing.py"), str(proj_p)],
+--- scripts/build_training_dataset.py
++++ scripts/build_training_dataset.py
+@@ -223,6 +223,13 @@
+     files.extend(str(p.relative_to(sample)) for p in (sample / "reports").glob("*.json"))
+     copy_evidence(sample, generated, files)
+     copy_evidence(sample, destination, (p for p in files if p.startswith("reports/")))
++    copy_evidence(root, destination, (
++        "smoke.json", "reports/proof.eqy", "reports/margin.json",
++        "reports/drv_screen.json", "reports/drc_cost.json", "reports/lvs_cost.json",
++        "drc/drc.log", "lvs/6_lvs.log"))
++    copy_evidence(root, destination, (str(p.relative_to(root)) for p in (root/"reports").glob("eqy_*.tail")))
++    copy_evidence(run, destination / "backend" / run.name,
++                  ("logs/5_1_grt.log", "reports_orfs/6_finish.rpt", "reports_orfs/6_finish.rpt.drv"))
+     proof = root / "reports/equivalence_proof.log"
+     copy_evidence(root, destination, ("reports/equivalence_proof.log", "generic.v",
+                                      "constraints/config.mk", "constraints/constraint.sdc"))
+@@ -330,7 +337,10 @@
+     policy = plan.get("large_design_policy", {})
+     strict_only = policy.get("strict_only", False)
+     try:
++        smoke = plan["smoke"][cid]
++        write_json(scratch/"smoke.json", smoke)
+         clocks, pins_count = rebuild_generic(row, scratch, plan, pins)
++        require(sha256_file(scratch/"generic.v") == smoke["gold_sha256"], "RTL drift")
+         sdc = write_constraints(row, scratch, clocks, pins_count, plan)
+         frozen_sdc = policy.get("prior_sdc_sha256", {}).get(cid)
+         if frozen_sdc:
+@@ -345,6 +355,10 @@
+             case_id=cid, cleanup_work_home=True, bound_paths=bound,
+             **plan.get("large_design_policy", {}).get("orfs_timeouts", {}),
+         )
++        for name in ("margin", "drv_screen", "equivalence_proof", "drc", "lvs"):
++            p = scratch / "reports" / f"{name}.json"
++            if p.is_file():
++                doc[name] = read_json(p)
+         state = "retain"
+         sample = compact(scratch, staging, result)
+         attestation = result.attestation
+@@ -411,7 +425,10 @@
+         doc.update(failure_stage=state, error=f"{type(exc).__name__}: {exc}"[-2500:])
+         dest = root / "failures" / cid
+         copy_evidence(scratch, dest, ("frontend.log", "frontend.log.job.json", "constraints/config.mk",
+-                                      "constraints/constraint.sdc", ".signoff_record.json"))
++                                      "constraints/constraint.sdc", ".signoff_record.json", "smoke.json",
++                                      "reports/margin.json", "reports/drv_screen.json", "reports/equivalence_proof.json",
++                                      "reports/equivalence_proof.log", "reports/ppa.json", "reports/proof.eqy",
++                                      "reports/drc.json", "reports/lvs.json", "drc/drc.log", "lvs/6_lvs.log"))
+         for run in (scratch / "backend").glob("RUN_*"):
+             copy_evidence(run, dest, ("stage_log.jsonl", "substage_log.jsonl"))
+             save_stage_tails(run, dest)

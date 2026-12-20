@@ -54,6 +54,10 @@ class BoundPaths:
             m = re.match(r'^export\s+([A-Z0-9_]+)="?([^"]*)"?$', line.strip())
             if m:
                 pins[m.group(1)] = m.group(2)
+        # Prefer bundled toolchain KLayout 0.30.x over older host `/usr/bin/klayout` (0.29.x)
+        bundled_kl = sorted(self.toolchain_prefix.glob("r2g-toolchain-*klayout*/klayout/klayout"))
+        if bundled_kl and bundled_kl[-1].is_file():
+            pins["KLAYOUT_CMD"] = str(bundled_kl[-1])
         return pins
 
     def check_entrypoints(self) -> Dict[str, Dict[str, Any]]:

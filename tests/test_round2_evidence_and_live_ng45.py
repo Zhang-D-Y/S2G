@@ -544,6 +544,10 @@ class TestRound2EvidenceAndLiveNangate45(unittest.TestCase):
             self.assertTrue(ledger1.strict_signed_off)
             self.assertEqual(res1.backfill.label_tier, "full_post_route_spef")
             self.assertEqual(res1.backfill.outcome.strict_verdict, StrictSignoffVerdict.STRICT_PASS)
+            self.assertEqual(res1.backfill.outcome.grt_state, CheckState.CLEAN)
+            self.assertTrue(res1.backfill.outcome.drt_entered)
+            self.assertIn("5_2_drt_entry_stamp.json", res1.backfill.outcome.drt_entry_evidence)
+            self.assertIn("5_2_route.log", res1.backfill.outcome.drt_entry_evidence)
             self.assertEqual(res1.backfill.outcome.lvs_state, CheckState.CLEAN)
             self.assertEqual(res1.backfill.outcome.rcx_state, CheckState.CLEAN)
             self.assertEqual(res1.backfill.training_targets["route_fail"], 0.0)
@@ -551,41 +555,75 @@ class TestRound2EvidenceAndLiveNangate45(unittest.TestCase):
             self.assertEqual(res1.backfill.training_targets["final_measurements_valid"], 1.0)
 
             # ==============================================================
-            # Sample 2: `3_place` Success -> Detailed Route Timeout (`exit 124`, NO `6_final.spef`)
+            # Sample 2a: Forced 50 ms Interrupted-Flow Control -> Exercises SPEF-less Backfill,
+            #            MUST Stay MASKED (`route_fail_valid = 0.0`, no DRT entry / artificial timeout)!
             # ==============================================================
-            proj2 = tmp_p / "proj_drt_timeout"
-            rtl2, sdc2 = _stage_project(matmul_src, proj2, "matrix_multiplication", die_wh=36)
-            ledger2 = FlowCostLedger(
-                "matmul_timeout",
+            proj2a = tmp_p / "proj_forced_short_timeout"
+            rtl2a, sdc2a = _stage_project(matmul_src, proj2a, "matrix_multiplication", die_wh=36)
+            ledger2a = FlowCostLedger(
+                "matmul_short_to",
                 "nangate45",
-                frozen_rtl_sha256=hash_rtl_sources(rtl2),
-                frozen_sdc_sha256=hashlib.sha256(sdc2.read_bytes()).hexdigest(),
+                frozen_rtl_sha256=hash_rtl_sources(rtl2a),
+                frozen_sdc_sha256=hashlib.sha256(sdc2a.read_bytes()).hexdigest(),
             )
-            res2 = execute_staged_orfs_and_backfill(
-                project_dir=proj2,
-                out_bundle_dir=e2e_dataset_root / "s2_drt_timeout",
+            res2a = execute_staged_orfs_and_backfill(
+                project_dir=proj2a,
+                out_bundle_dir=e2e_dataset_root / "s2a_forced_short_timeout",
                 platform="nangate45",
                 design_name="matrix_multiplication",
-                design_family="matmul_fam",
-                flow_variant=f"e2e_to_{os.getpid()}",
-                frozen_parent_rtl_files=rtl2,
-                frozen_sdc_path=sdc2,
-                ledger=ledger2,
+                design_family="matmul_short_fam",
+                flow_variant=f"e2e_short_{os.getpid()}",
+                frozen_parent_rtl_files=rtl2a,
+                frozen_sdc_path=sdc2a,
+                ledger=ledger2a,
                 route_timeout_s=0.05,
                 bound_paths=bound,
             )
-            self.assertFalse((res2.run_dir / "results" / "6_final.spef").exists())
-            self.assertEqual(res2.backfill.label_tier, "cutoff_outcome_only")
-            self.assertEqual(res2.backfill.outcome.route_state, CheckState.TIMEOUT)
-            self.assertEqual(res2.backfill.training_targets["route_fail"], 1.0)
-            self.assertEqual(res2.backfill.training_targets["route_fail_valid"], 1.0)
-            self.assertEqual(res2.backfill.training_targets["route_timeout"], 1.0)
-            self.assertEqual(res2.backfill.training_targets["final_measurements_valid"], 0.0)
-            self.assertFalse(res2.ledger_accepted)
-            self.assertFalse(ledger2.strict_signed_off)
+            self.assertFalse((res2a.run_dir / "results" / "6_final.spef").exists())
+            self.assertEqual(res2a.backfill.label_tier, "cutoff_outcome_only")
+            self.assertTrue(res2a.backfill.outcome.artificial_timeout)
+            self.assertFalse(res2a.backfill.outcome.qualified_drt_timeout)
+            self.assertEqual(res2a.backfill.training_targets["route_fail_valid"], 0.0)
+            self.assertEqual(res2a.backfill.training_targets["final_measurements_valid"], 0.0)
+            self.assertFalse(res2a.ledger_accepted)
 
             # ==============================================================
-            # Sample 3: `3_place` Success -> CTS Abort (Never Entered Detailed Route!)
+            # Sample 2b: `3_place` + `grt` Success -> Real Completed DRT Nonzero Residual (`route_fail = 1.0`)
+            # ==============================================================
+            proj2b = tmp_p / "proj_drt_residual"
+            rtl2b, sdc2b = _stage_project(matmul_src, proj2b, "matrix_multiplication", die_wh=36)
+            ledger2b = FlowCostLedger(
+                "matmul_drt_fail",
+                "nangate45",
+                frozen_rtl_sha256=hash_rtl_sources(rtl2b),
+                frozen_sdc_sha256=hashlib.sha256(sdc2b.read_bytes()).hexdigest(),
+            )
+            res2b = execute_staged_orfs_and_backfill(
+                project_dir=proj2b,
+                out_bundle_dir=e2e_dataset_root / "s2b_drt_residual",
+                platform="nangate45",
+                design_name="matrix_multiplication",
+                design_family="matmul_fam",
+                flow_variant=f"e2e_drt_{os.getpid()}",
+                frozen_parent_rtl_files=rtl2b,
+                frozen_sdc_path=sdc2b,
+                ledger=ledger2b,
+                drt_make_overrides={"DETAILED_ROUTE_END_ITERATION": "0"},
+                run_signoff_checkers=False,
+                bound_paths=bound,
+            )
+            self.assertEqual(res2b.backfill.outcome.grt_state, CheckState.CLEAN)
+            self.assertTrue(res2b.backfill.outcome.drt_entered)
+            self.assertEqual(res2b.backfill.outcome.route_state, CheckState.FAIL)
+            self.assertGreater(res2b.backfill.outcome.route_total_violations or 0, 0)
+            self.assertEqual(res2b.backfill.training_targets["route_fail"], 1.0)
+            self.assertEqual(res2b.backfill.training_targets["route_fail_valid"], 1.0)
+            self.assertEqual(res2b.backfill.training_targets["route_timeout"], 0.0)
+            self.assertFalse(res2b.ledger_accepted)
+            self.assertFalse(ledger2b.strict_signed_off)
+
+            # ==============================================================
+            # Sample 3: `3_place` Success -> CTS Abort (Never Entered GRT or DRT!)
             # ==============================================================
             proj3 = tmp_p / "proj_cts_abort"
             rtl3, sdc3 = _stage_project(sdffe_src, proj3, "sdffe", die_wh=36)
@@ -610,9 +648,12 @@ class TestRound2EvidenceAndLiveNangate45(unittest.TestCase):
                 cts_make_overrides={"POST_CTS_TCL": str(abort_cts_tcl)},
                 bound_paths=bound,
             )
+            self.assertFalse((res3.run_dir / "results" / "5_1_grt.odb").exists())
             self.assertFalse((res3.run_dir / "results" / "5_route.odb").exists())
             self.assertFalse((res3.run_dir / "results" / "6_final.spef").exists())
             self.assertEqual(res3.backfill.label_tier, "cutoff_outcome_only")
+            self.assertEqual(res3.backfill.outcome.cts_state, CheckState.FAIL)
+            self.assertEqual(res3.backfill.outcome.grt_state, CheckState.NOT_REACHED)
             self.assertEqual(res3.backfill.outcome.route_state, CheckState.NOT_REACHED)
             self.assertEqual(res3.backfill.training_targets["route_entered"], 0.0)
             self.assertEqual(res3.backfill.training_targets["route_fail_valid"], 0.0)
@@ -624,21 +665,29 @@ class TestRound2EvidenceAndLiveNangate45(unittest.TestCase):
             # Joint Dataset Discovery, PDK-Binding Verification, Collation & Training Step
             # ==============================================================
             e2e_recs = discover_four_stage_samples([e2e_dataset_root], require_pdk_binding=True)
-            self.assertEqual(len(e2e_recs), 3)
+            self.assertEqual(len(e2e_recs), 4)
             by_dir = {r.sample_dir.parent.name: r for r in e2e_recs}
-            ordered = [by_dir["s1_strict_pass"], by_dir["s2_drt_timeout"], by_dir["s3_cts_abort"]]
+            ordered = [
+                by_dir["s1_strict_pass"],
+                by_dir["s2a_forced_short_timeout"],
+                by_dir["s2b_drt_residual"],
+                by_dir["s3_cts_abort"],
+            ]
 
             ds = PairedStageDataset(ordered, require_pdk_binding=True, cache_in_memory=False)
-            loader = DataLoader(ds, batch_size=3, shuffle=False, collate_fn=collate_paired_stages)
+            loader = DataLoader(ds, batch_size=4, shuffle=False, collate_fn=collate_paired_stages)
             batch = next(iter(loader))
             gmask = batch.student["graph_y_mask"].tolist()
             # Row 0 (`strict_pass`): all 4 graph targets valid!
             self.assertEqual(gmask[0], [True, True, True, True])
-            # Row 1 (`drt_timeout`): ONLY `route_fail` valid; area/timing/p95_cong invalid!
-            self.assertEqual(gmask[1], [True, False, False, False])
-            self.assertEqual(float(batch.student["graph_y"][1, 0].item()), 1.0)
-            # Row 2 (`cts_abort`): ZERO graph targets valid (`route_fail` NOT contaminated)!
-            self.assertEqual(gmask[2], [False, False, False, False])
+            self.assertEqual(float(batch.student["graph_y"][0, 0].item()), 0.0)
+            # Row 1 (`forced_short_timeout`): ALL 4 graph targets MASKED (no unverified timeout contamination)!
+            self.assertEqual(gmask[1], [False, False, False, False])
+            # Row 2 (`drt_residual`): `route_fail == 1.0` valid!
+            self.assertTrue(gmask[2][0])
+            self.assertEqual(float(batch.student["graph_y"][2, 0].item()), 1.0)
+            # Row 3 (`cts_abort`): ZERO graph targets valid (`route_fail` NOT contaminated)!
+            self.assertEqual(gmask[3], [False, False, False, False])
 
             teacher, student = build_teacher_student_pair(
                 {"hidden_dim": 32, "num_layers": 2, "dropout": 0.0, "use_film": True, "image_in_channels": 0}

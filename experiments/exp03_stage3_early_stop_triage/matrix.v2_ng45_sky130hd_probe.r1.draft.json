@@ -1,0 +1,195 @@
+{
+  "calibration": {
+    "max_missed_clean_family_rate": 0.05,
+    "min_distinct_clean_families": 3,
+    "min_distinct_failed_families": 3,
+    "mode": "offline_observation",
+    "one_sided_confidence": 0.95,
+    "risk_thresholds": [
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9,
+      0.95,
+      0.99
+    ]
+  },
+  "case_prefix": "s3v2r1",
+  "clock": {
+    "hold_uncertainty_ps": 20,
+    "io_delay_fraction_of_reference": 0.05,
+    "setup_margin_multiplier": 1.2,
+    "setup_uncertainty_fraction_of_reference": 0.03
+  },
+  "designs": [
+    {
+      "clock_port": "clk",
+      "family": "verilog_axi",
+      "min_core_side_overrides_um": {
+        "sky130hd": 720
+      },
+      "pin_count": 1946,
+      "rtl_sha256": "e575b6fb65df6b7fab96c561282d5e438a690ed69bc464565cced6dda85b116b",
+      "slug": "axi_crossbar",
+      "source": "verilog_axi_axi_crossbar",
+      "split": "development",
+      "top": "axi_crossbar"
+    },
+    {
+      "clock_port": "clk",
+      "family": "aes",
+      "rtl_sha256": "6df48d8b78ccc8e46d76cda2378c646bf44e03029e54e78fa40420e98371af7f",
+      "slug": "aes_core",
+      "source": "aes_core",
+      "split": "development",
+      "top": "aes_core"
+    },
+    {
+      "clock_port": "clk",
+      "family": "opdb_openpiton",
+      "rtl_sha256": "475cf11c8dd61575a86fda60f478be9b98313833bd15650d1a130880f6f0e618",
+      "slug": "opdb_dynamic_node_2dmesh",
+      "source": "opdb_dynamic_node_2dmesh_network_2dmesh",
+      "split": "calibration",
+      "top": "dynamic_node_top_wrap"
+    },
+    {
+      "clock_port": "wb_clk_i",
+      "family": "uart16550",
+      "rtl_sha256": "1ad32b08f7243c996504630b75e0255730ed3a2279d911ec13371cd2e0094758",
+      "slug": "uart16550_top",
+      "source": "uart16550_top",
+      "split": "calibration",
+      "top": "uart_top"
+    },
+    {
+      "clock_port": "clk",
+      "family": "picorv32",
+      "rtl_sha256": "0836050971b3c6cdd28ac3b1e5719a67fb645161912bef1e472e63995ceb0622",
+      "slug": "picorv32_axi",
+      "source": "picorv32_axi",
+      "split": "holdout",
+      "top": "picorv32_axi"
+    },
+    {
+      "clock_port": "clk",
+      "family": "kleine_riscv",
+      "rtl_sha256": "8bdfc9bb04a70d32cd117c99f68bac4c3f478611f00f08d0ca2141ab6f323e71",
+      "slug": "kleine_riscv_core",
+      "source": "kleine_riscv_core",
+      "split": "holdout",
+      "top": "core"
+    },
+    {
+      "clock_port": "CLK",
+      "family": "vtr_odin_test",
+      "rtl_sha256": "9600f00847177f96685c768983f0dae27a88ff98ddf9be3987060d7db8c00e02",
+      "slug": "sdffe",
+      "source": "vtr_verilog_to_routing_min_odin_ii_regression_test_benchmark_verilog_common_sdffe",
+      "source_root": "data/raw/four_stage_heterograph_10designs_20261128",
+      "split": "infrastructure",
+      "top": "sdffe"
+    },
+    {
+      "clock_port": "clk",
+      "family": "secworks_sha256",
+      "rtl_sha256": "00104085658cacc4c78930e5db08829ccf6f4e0f6b341bcbe7f6e00b9e28944a",
+      "slug": "sha256_core",
+      "source": "sha256_core",
+      "split": "development",
+      "top": "sha256_core"
+    },
+    {
+      "clock_port": "clk",
+      "family": "des_benchmark",
+      "rtl_sha256": "e24277f7c082900b2084adf214c9032c2c5fbfda431fb53acbf4fc6ffd6b61c5",
+      "slug": "des_perf",
+      "source": "des_perf",
+      "split": "development",
+      "top": "des_perf"
+    },
+    {
+      "clock_port": "i_clk",
+      "family": "zipcpu_sdspi",
+      "rtl_sha256": "e8ced425642c876a45516b5fb28c5a8c9eba17a4f66716afefee1af48224cb6a",
+      "slug": "sdspi_wb_controller",
+      "source": "sdspi_wb_controller",
+      "split": "development",
+      "top": "sdspi"
+    },
+    {
+      "clock_port": "clk",
+      "family": "opencores_cordic",
+      "rtl_sha256": "4955b786ca8b6ff917abd009d82f4c262e5bc886ce47fff33800475cf8b0cb76",
+      "slug": "cordic",
+      "source": "cordic",
+      "split": "development",
+      "top": "cordic"
+    }
+  ],
+  "flow": {
+    "core_aspect_ratio": 1.0,
+    "core_margin_um": 2,
+    "drt_timeout_s": 1200,
+    "finish_timeout_s": 600,
+    "grt_timeout_s": 600,
+    "max_parallel_cases": 4,
+    "or_seed": 17,
+    "place_density_lb_addon": 0.15,
+    "threads": 4
+  },
+  "lineage_accounting": {
+    "conservative_lineage_groups_total": 10,
+    "note": "Ten source lineages. Nangate45 and Sky130HD placement prequalification precedes stress sampling. AXI crossbar has 1946 I/O pins. Historical Sky130HD pin placer required 2646.56 um of die perimeter; its 720 um conservative core-side floor accounts for platform-specific pin pitch.",
+    "sampled_designs_total": 10,
+    "shared_lineage_groups": {}
+  },
+  "platforms": {
+    "nangate45": {
+      "expected_pvt": {
+        "corner": "typical",
+        "temperature_c": 25,
+        "voltage_v": 1.1
+      },
+      "make": {},
+      "min_core_side_um": 32,
+      "reference_period_ps": 20000,
+      "sdc_time_unit": "ns"
+    },
+    "sky130hd": {
+      "expected_pvt": {
+        "corner": "TT",
+        "temperature_c": 25,
+        "voltage_v": 1.8
+      },
+      "make": {},
+      "min_core_side_um": 35,
+      "reference_period_ps": 80000,
+      "sdc_time_unit": "ns"
+    }
+  },
+  "profiles": [
+    {
+      "clock_multiplier": 1.0,
+      "core_utilization_pct": 40,
+      "id": "baseline",
+      "place_density_lb_addon": 0.15
+    },
+    {
+      "clock_multiplier": 1.0,
+      "core_utilization_pct": 68,
+      "id": "floorplan_high_util",
+      "place_density_lb_addon": 0.2
+    },
+    {
+      "clock_multiplier": 1.0,
+      "core_utilization_pct": 80,
+      "id": "floorplan_extreme_util",
+      "place_density_lb_addon": 0.28
+    }
+  ],
+  "schema": "cross_r2g.stage3_sampling_matrix.v2.draft",
+  "source_root": "/data1/zhangdy/RTL/external_benchmarks_nangate45_expand_success_rtl_2026-04-12",
+  "status": "draft_probe_not_frozen"
+}

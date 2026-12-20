@@ -100,12 +100,14 @@ class StageHeteroModel(nn.Module):
         dropout: float = 0.1,
         use_film: bool = True,
         image_in_channels: int = 0,
+        clock_anchored_slack: bool = False,
     ) -> None:
         super().__init__()
         if role not in ("teacher", "student"):
             raise ValueError(f"role must be 'teacher' or 'student', got {role!r}")
         self.role = role
         self.hidden_dim = hidden_dim
+        self.clock_anchored_slack = bool(clock_anchored_slack)
 
         self.backbone = CrossPDKHeteroBackbone(
             hidden_dim=hidden_dim,
@@ -172,15 +174,52 @@ class StageHeteroModel(nn.Module):
 
         gate_cong = F.softplus(self.gate_cong_head(h_dict["gate"]))
         net_phys = F.softplus(self.net_phys_head(h_dict["net"]))
-        pin_slack = self.pin_slack_head(h_dict["pin"])
-        iopin_slack = self.iopin_slack_head(h_dict["io_pin"])
+        raw_pin_out = self.pin_slack_head(h_dict["pin"])
+        raw_iopin_out = self.iopin_slack_head(h_dict["io_pin"])
 
-        # Summarize predicted worst pin slack & max gate congestion per graph to anchor graph head
-        if pin_slack.shape[0] > 0:
-            neg_max_slack = global_max_pool(-pin_slack, batch_dict["pin"], size=bsz)
-            min_pred_pin_slack = -neg_max_slack  # [B, 1]
+        # Summarize predicted worst endpoint slack & max gate congestion per graph to anchor graph head
+        if self.clock_anchored_slack:
+            if "clk_period_fo4" in data:
+                clk_base = data["clk_period_fo4"].reshape(bsz).to(dtype=data["global_x"].dtype)
+            else:
+                clk_base = data["global_x"].new_zeros((bsz,))
+            pin_clk = clk_base[batch_dict["pin"]].unsqueeze(-1) if raw_pin_out.shape[0] > 0 else raw_pin_out
+            iopin_clk = clk_base[batch_dict["io_pin"]].unsqueeze(-1) if raw_iopin_out.shape[0] > 0 else raw_iopin_out
+            pin_slack = pin_clk - raw_pin_out
+            iopin_slack = iopin_clk - raw_iopin_out
+
+            ep_slacks: List[torch.Tensor] = []
+            ep_batches: List[torch.Tensor] = []
+            pin_ep_mask = getattr(data["pin"], "is_endpoint", None)
+            if pin_slack.shape[0] > 0 and pin_ep_mask is not None and bool(pin_ep_mask.any().item()):
+                ep_slacks.append(pin_slack[pin_ep_mask])
+                ep_batches.append(batch_dict["pin"][pin_ep_mask])
+            iopin_ep_mask = getattr(data["io_pin"], "is_endpoint", None)
+            if iopin_slack.shape[0] > 0 and iopin_ep_mask is not None and bool(iopin_ep_mask.any().item()):
+                ep_slacks.append(iopin_slack[iopin_ep_mask])
+                ep_batches.append(batch_dict["io_pin"][iopin_ep_mask])
+
+            if ep_slacks:
+                cat_slacks = torch.cat(ep_slacks, dim=0)
+                cat_batch = torch.cat(ep_batches, dim=0)
+                neg_max = global_max_pool(-cat_slacks, cat_batch, size=bsz)
+                has_ep = torch.zeros((bsz, 1), dtype=torch.bool, device=cat_slacks.device)
+                has_ep[cat_batch] = True
+                min_pred_pin_slack = torch.where(has_ep, -neg_max, clk_base.unsqueeze(-1))
+            elif pin_slack.shape[0] > 0:
+                min_pred_pin_slack = -global_max_pool(-pin_slack, batch_dict["pin"], size=bsz)
+            else:
+                min_pred_pin_slack = clk_base.unsqueeze(-1)
+            slack_feat_for_head = torch.asinh(min_pred_pin_slack / 20.0)
         else:
-            min_pred_pin_slack = data["global_x"].new_zeros((bsz, 1))
+            pin_slack = raw_pin_out
+            iopin_slack = raw_iopin_out
+            if pin_slack.shape[0] > 0:
+                neg_max_slack = global_max_pool(-pin_slack, batch_dict["pin"], size=bsz)
+                min_pred_pin_slack = -neg_max_slack  # [B, 1]
+            else:
+                min_pred_pin_slack = data["global_x"].new_zeros((bsz, 1))
+            slack_feat_for_head = min_pred_pin_slack
 
         if gate_cong.shape[0] > 0:
             max_pred_cong = global_max_pool(gate_cong, batch_dict["gate"], size=bsz)  # [B, 1]
@@ -188,7 +227,7 @@ class StageHeteroModel(nn.Module):
             max_pred_cong = data["global_x"].new_zeros((bsz, 1))
 
         pooled = self.graph_pool(h_dict, batch_dict, batch_size=bsz)
-        g_parts = [pooled, data["global_x"], min_pred_pin_slack, max_pred_cong]
+        g_parts = [pooled, data["global_x"], slack_feat_for_head, max_pred_cong]
         if self.use_film:
             g_parts.append(data["z_pdk"])
         g_raw = self.graph_head(torch.cat(g_parts, dim=-1))  # [B, 4]
@@ -216,6 +255,7 @@ def build_teacher_student_pair(config: Mapping[str, Any] | None = None) -> Tuple
     dropout = float(cfg.get("dropout", 0.1))
     use_film = bool(cfg.get("use_film", True))
     image_channels = int(cfg.get("image_in_channels", 0))
+    clock_anchored = bool(cfg.get("clock_anchored_slack", False))
 
     teacher = StageHeteroModel(
         role="teacher",
@@ -224,6 +264,7 @@ def build_teacher_student_pair(config: Mapping[str, Any] | None = None) -> Tuple
         dropout=dropout,
         use_film=use_film,
         image_in_channels=image_channels,
+        clock_anchored_slack=clock_anchored,
     )
     student = StageHeteroModel(
         role="student",
@@ -232,6 +273,7 @@ def build_teacher_student_pair(config: Mapping[str, Any] | None = None) -> Tuple
         dropout=dropout,
         use_film=use_film,
         image_in_channels=0,
+        clock_anchored_slack=clock_anchored,
     )
     return teacher, student
 

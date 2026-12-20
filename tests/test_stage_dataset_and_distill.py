@@ -201,6 +201,45 @@ class TestStageDatasetAndDistill(unittest.TestCase):
         winners = rank_distilled_funnel(cand_preds, max_route_risk=1.0, top_k=1)
         self.assertEqual(len(winners), 1)
 
+    def test_clock_anchored_slack_and_wide_fo4_targets(self) -> None:
+        ng45_samples = Path("/data1/zhangdy/CrossR2G/data/raw/r2g_ng45_1000_v2/samples")
+        if not ng45_samples.is_dir():
+            self.skipTest("r2g_ng45_1000_v2 not present")
+        sample_dirs = sorted(p for p in ng45_samples.iterdir() if p.is_dir())[:2]
+        recs = discover_four_stage_samples(sample_dirs)
+        self.assertEqual(len(recs), 2)
+        ds = PairedStageDataset(recs)
+        loader = DataLoader(ds, batch_size=2, shuffle=False, collate_fn=collate_paired_stages)
+        batch = next(iter(loader))
+
+        # Verify 12ns (>200 FO4) slack targets are preserved without truncation at +200 FO4
+        self.assertTrue((batch.student["graph_y"][:, 2] > 250.0).any().item())
+        self.assertTrue((batch.student["clk_period_fo4"] > 500.0).all().item())
+
+        teacher, student = build_teacher_student_pair(
+            {
+                "hidden_dim": 32,
+                "num_layers": 2,
+                "dropout": 0.0,
+                "use_film": True,
+                "clock_anchored_slack": True,
+            }
+        )
+        teacher.eval()
+        student.eval()
+        out_t = teacher(batch.teacher)
+        out_s = student(batch.student)
+        loss_s, _ = compute_distillation_loss(out_s, out_t, batch.student, pool_group_ids=batch.pool_group_ids)
+        self.assertTrue(torch.isfinite(loss_s).item())
+
+        # Shifting clk_period_fo4 by -250 FO4 shifts predicted pin/iopin slacks by -250 FO4
+        shifted = batch.student.clone()
+        shifted["clk_period_fo4"] = batch.student["clk_period_fo4"] - 250.0
+        out_s_shifted = student(shifted)
+        if out_s.iopin_setup_slack_fo4.numel() > 0:
+            diff_iop = (out_s_shifted.iopin_setup_slack_fo4 - out_s.iopin_setup_slack_fo4) + 250.0
+            self.assertTrue(torch.allclose(diff_iop, torch.zeros_like(diff_iop), atol=1e-4))
+
 
 if __name__ == "__main__":
     unittest.main()

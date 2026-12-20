@@ -316,7 +316,15 @@ class CrossPDKTensorTransform:
         die_valid = (torch.isfinite(gf[:, 4]) & torch.isfinite(gf[:, 5]) & torch.isfinite(gf[:, 6])).to(torch.float32)
         pd_valid = torch.isfinite(gf[:, 8]).to(torch.float32)
         cu_valid = torch.isfinite(gf[:, 10]).to(torch.float32)
-        clk_valid = torch.isfinite(gf[:, 16]).to(torch.float32)
+        clk_valid_mask = torch.isfinite(gf[:, 16]) & (gf[:, 16] > 0.0) & (gf[:, 16].abs() < 1e20)
+        clk_valid = clk_valid_mask.to(torch.float32)
+        clk_period_fo4 = torch.zeros((1,), dtype=torch.float32)
+        if bool(clk_valid_mask.any().item()):
+            clk_period_fo4[0] = float(
+                torch.clamp(gf[0, 16].to(torch.float32) / float(tau0), min=0.0, max=2500.0).item()
+            )
+        out["clk_period_fo4"] = clk_period_fo4
+        out["clk_period_valid"] = clk_valid
 
         eff_area_for_global = torch.tensor(
             [synth_area_um2 if float(gf[0, 11]) <= 1.0001 and synth_area_um2 > 0 else float(gf[0, 11])],
@@ -451,6 +459,7 @@ class CrossPDKTensorTransform:
             _masked_log1p_ratio(iox_raw[:, 28], p0).unsqueeze(-1),
             tap_valid,
         ], dim=-1)
+        out["io_pin"].is_endpoint = (torch.isfinite(iox_raw[:, 15]) & (iox_raw[:, 15] > 0.5))
 
         # 5. Pin node features [N_p, 84]
         px_raw = raw["pin"].x
@@ -482,6 +491,7 @@ class CrossPDKTensorTransform:
             _masked_log1p_ratio(px_raw[:, 34], p0).unsqueeze(-1),
             _masked_identity(px_raw[:, 35], clip_max=1.0).unsqueeze(-1),
         ], dim=-1)
+        out["pin"].is_endpoint = (torch.isfinite(px_raw[:, 19]) & (px_raw[:, 19] > 0.5))
 
         # 6. Bidirectional logical message-passing edges (cell_type_id stripped from gate->pin!)
         gp_idx = raw["gate", "has", "pin"].edge_index.long()
@@ -609,9 +619,9 @@ class CrossPDKTensorTransform:
             pm = raw[ntype].y_valid_mask.bool() & torch.isfinite(py) & (py.abs() < 1e20)
             pt = torch.zeros_like(py)
             if pm[:, 0].any():
-                pt[pm[:, 0], 0] = torch.clamp(py[pm[:, 0], 0] / tau0, min=-200.0, max=200.0)
+                pt[pm[:, 0], 0] = torch.clamp(py[pm[:, 0], 0] / tau0, min=-2500.0, max=2500.0)
             if pm[:, 1].any():
-                pt[pm[:, 1], 1] = torch.clamp(py[pm[:, 1], 1] / tau0, min=-200.0, max=200.0)
+                pt[pm[:, 1], 1] = torch.clamp(py[pm[:, 1], 1] / tau0, min=-2500.0, max=2500.0)
             out[ntype].y_target = pt
             out[ntype].y_mask = pm
 
@@ -643,7 +653,7 @@ class CrossPDKTensorTransform:
 
             raw_wns = float(gt.get("setup_wns_ns", float("nan")))
             if math.isfinite(raw_wns) and abs(raw_wns) < 1e20:
-                wns_fo4 = max(-200.0, min(200.0, raw_wns / tau0))
+                wns_fo4 = max(-2500.0, min(2500.0, raw_wns / tau0))
                 wns_valid = True
             else:
                 slacks: List[torch.Tensor] = []

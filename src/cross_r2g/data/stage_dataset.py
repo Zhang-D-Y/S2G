@@ -219,7 +219,8 @@ def discover_four_stage_samples(
                 or _sha256_file(sdc_p)
             ).strip().lower()
 
-            sample_id = f"{platform}:{design_name}"
+            explicit_case_id = str(meta.get("case_id", "")).strip()
+            sample_id = f"{platform}:{explicit_case_id}" if explicit_case_id else f"{platform}:{design_name}"
             pool_group_id = build_candidate_pool_key(
                 platform=platform,
                 sample_id=sample_id,
@@ -239,7 +240,13 @@ def discover_four_stage_samples(
                         stage_imgs[stg] = cand_img
                         break
 
-            outcome = parse_reports_directory(sample_dir / "reports")
+            meta_run_id = str(meta.get("run_id") or "").strip()
+            co_located_run_dir = (
+                (sample_dir.parent.parent / "backend" / meta_run_id)
+                if meta_run_id and (sample_dir.parent.parent / "backend" / meta_run_id).is_dir()
+                else None
+            )
+            outcome = parse_reports_directory(sample_dir / "reports", run_dir=co_located_run_dir)
             discovered[sample_dir] = FourStageSampleRecord(
                 sample_id=sample_id,
                 design_name=design_name,

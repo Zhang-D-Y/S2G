@@ -16,6 +16,9 @@ from torch_geometric.data import HeteroData
 from .teacher_student import StageModelOutputs
 
 
+_SLACK_LOSS_SCALE_FO4 = 20.0
+
+
 def _masked_smooth_l1(pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor, beta: float = 0.5) -> torch.Tensor:
     if mask.numel() == 0 or not mask.any():
         return pred.sum() * 0.0
@@ -27,13 +30,15 @@ def _asymmetric_slack_loss(
     target: torch.Tensor,
     mask: torch.Tensor,
     neg_slack_weight: float = 2.0,
+    scale_fo4: float = _SLACK_LOSS_SCALE_FO4,
 ) -> torch.Tensor:
     if mask.numel() == 0 or not mask.any():
         return pred.sum() * 0.0
-    p = pred[mask]
-    t = target[mask]
-    elem = F.smooth_l1_loss(p, t, reduction="none", beta=1.0)
-    weights = torch.where(t < 0.0, torch.full_like(t, neg_slack_weight), torch.ones_like(t))
+    raw_t = target[mask]
+    p = pred[mask] / scale_fo4
+    t = raw_t / scale_fo4
+    elem = F.smooth_l1_loss(p, t, reduction="none", beta=0.25)
+    weights = torch.where(raw_t < 0.0, torch.full_like(t, neg_slack_weight), torch.ones_like(t))
     return (elem * weights).mean()
 
 
@@ -133,14 +138,17 @@ def compute_supervised_loss(
     gm = data["graph_y_mask"]  # [B, 4]
 
     if gm[:, 0].any():
+        pos_w = gy.new_tensor(10.0)
         l_risk = F.binary_cross_entropy_with_logits(
-            outputs.route_risk_logit[gm[:, 0]], gy[gm[:, 0], 0]
+            outputs.route_risk_logit[gm[:, 0]],
+            gy[gm[:, 0], 0],
+            pos_weight=pos_w,
         )
     else:
         l_risk = outputs.route_risk_logit.sum() * 0.0
 
     l_infl = _masked_smooth_l1(outputs.log_area_inflation, gy[:, 1], gm[:, 1], beta=0.05)
-    l_wns = _masked_smooth_l1(outputs.wns_fo4, gy[:, 2], gm[:, 2], beta=1.0)
+    l_wns = _asymmetric_slack_loss(outputs.wns_fo4, gy[:, 2], gm[:, 2])
     l_p95 = _masked_smooth_l1(outputs.p95_congestion, gy[:, 3], gm[:, 3], beta=0.05)
 
     r_infl, n_p1 = pairwise_margin_ranking_loss(
@@ -210,15 +218,53 @@ def compute_distillation_loss(
             feat_terms.append((1.0 - cos).mean())
     l_feat = torch.stack(feat_terms).mean() if feat_terms else (l_sup * 0.0)
 
+    pin_ep = getattr(student_data["pin"], "is_endpoint", None)
+    if pin_ep is not None and pin_ep.numel() == student_out.pin_setup_slack_fo4.shape[0]:
+        soft_pin_slack = _masked_smooth_l1(
+            student_out.pin_setup_slack_fo4[:, 0] / _SLACK_LOSS_SCALE_FO4,
+            t_det.pin_setup_slack_fo4[:, 0] / _SLACK_LOSS_SCALE_FO4,
+            pin_ep,
+            beta=0.25,
+        )
+    elif student_out.pin_setup_slack_fo4.numel() > 0:
+        soft_pin_slack = F.smooth_l1_loss(
+            student_out.pin_setup_slack_fo4 / _SLACK_LOSS_SCALE_FO4,
+            t_det.pin_setup_slack_fo4 / _SLACK_LOSS_SCALE_FO4,
+            beta=0.25,
+        )
+    else:
+        soft_pin_slack = l_sup * 0.0
+
+    iopin_ep = getattr(student_data["io_pin"], "is_endpoint", None)
+    if iopin_ep is not None and iopin_ep.numel() == student_out.iopin_setup_slack_fo4.shape[0]:
+        soft_iopin_slack = _masked_smooth_l1(
+            student_out.iopin_setup_slack_fo4[:, 0] / _SLACK_LOSS_SCALE_FO4,
+            t_det.iopin_setup_slack_fo4[:, 0] / _SLACK_LOSS_SCALE_FO4,
+            iopin_ep,
+            beta=0.25,
+        )
+    elif student_out.iopin_setup_slack_fo4.numel() > 0:
+        soft_iopin_slack = F.smooth_l1_loss(
+            student_out.iopin_setup_slack_fo4 / _SLACK_LOSS_SCALE_FO4,
+            t_det.iopin_setup_slack_fo4 / _SLACK_LOSS_SCALE_FO4,
+            beta=0.25,
+        )
+    else:
+        soft_iopin_slack = l_sup * 0.0
+
     soft_terms = [
         F.smooth_l1_loss(student_out.gate_congestion, t_det.gate_congestion, beta=0.05)
         if student_out.gate_congestion.numel() > 0 else (l_sup * 0.0),
         F.smooth_l1_loss(student_out.net_phys, t_det.net_phys, beta=0.2)
         if student_out.net_phys.numel() > 0 else (l_sup * 0.0),
-        F.smooth_l1_loss(student_out.pin_setup_slack_fo4, t_det.pin_setup_slack_fo4, beta=1.0)
-        if student_out.pin_setup_slack_fo4.numel() > 0 else (l_sup * 0.0),
+        soft_pin_slack,
+        soft_iopin_slack,
         F.smooth_l1_loss(student_out.log_area_inflation, t_det.log_area_inflation, beta=0.05),
-        F.smooth_l1_loss(student_out.wns_fo4, t_det.wns_fo4, beta=1.0),
+        F.smooth_l1_loss(
+            student_out.wns_fo4 / _SLACK_LOSS_SCALE_FO4,
+            t_det.wns_fo4 / _SLACK_LOSS_SCALE_FO4,
+            beta=0.25,
+        ),
         F.smooth_l1_loss(student_out.p95_congestion, t_det.p95_congestion, beta=0.05),
         F.binary_cross_entropy_with_logits(student_out.route_risk_logit, t_det.route_risk_prob),
     ]

@@ -24,10 +24,13 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from enum import Enum
+import gzip
 import hashlib
 import json
 import math
 from pathlib import Path
+import re
+import zlib
 from typing import Any, Dict, List, Mapping, Tuple
 
 
@@ -56,8 +59,12 @@ class StrictSignoffVerdict(str, Enum):
 
 _TIMEOUT_EXIT_CODES = frozenset({124, 137})
 _PRE_ROUTE_STAGES = frozenset({"synth", "floorplan", "place", "cts"})
+_PRE_DRT_SUBSTAGES = frozenset({"synth", "floorplan", "place", "cts", "grt"})
 _CANONICAL_ORFS_STAGES: Tuple[str, ...] = ("synth", "floorplan", "place", "cts", "route", "finish")
 _OPENSTA_UNCONSTRAINED_ABS_THRESHOLD = 1e20
+_MIN_QUALIFIED_DRT_BUDGET_S = 1200.0
+_DRT_TIMEOUT_ELAPSED_TOL_S = 1.0
+_QUALIFIED_DRT_TIMEOUT_REASONS = frozenset({"budget_timeout", "drt_budget_timeout"})
 
 
 def is_valid_sha256(val: Any) -> bool:
@@ -156,6 +163,143 @@ def _verify_on_disk_stage_log(run_dir: Path) -> Tuple[bool | None, str | None]:
     return False, fail_stage
 
 
+_DRT_LOG_ENTRY_RE = re.compile(
+    r"(?:^CR2G_DRT_ENTERED\s+detailed_route\b|^detailed_route\s+-output_drc\b|\[(?:INFO|WARNING|ERROR)\s+DRT-\d+\])",
+    flags=re.MULTILINE,
+)
+
+
+def _has_dual_drt_entry_evidence(ev_str: str) -> bool:
+    """Require BOTH the Tcl entry stamp (`5_2_drt_entry_stamp.json`) and DRT log (`5_2_route.log`)."""
+    parts = {p.strip() for p in str(ev_str or "").split("+") if p.strip()}
+    return "5_2_drt_entry_stamp.json" in parts and "5_2_route.log" in parts
+
+
+def _verify_compressed_grt_checkpoint(
+    path: Path, run_id: str, substages: Mapping[str, Any], route: Mapping[str, Any],
+) -> bool:
+    """Accept the original checkpoint bytes in gzip form for successfully completed DRT."""
+    expected = route.get("grt_odb_sha256")
+    if (
+        not path.is_file()
+        or not is_valid_sha256(expected)
+        or route.get("run_tag") != run_id
+        or route.get("status") not in ("clean", "fail")
+        or route.get("grt_completed") is not True
+        or route.get("drt_completed") is not True
+        or route.get("drt_timed_out") is not False
+        or route.get("grt_status") != 0
+        or route.get("drt_status") != 0
+    ):
+        return False
+    for stage in ("grt", "drt"):
+        row = substages.get(stage, {})
+        if (row.get("run_id") != run_id or row.get("status") != 0
+                or row.get("timed_out") is not False or row.get("termination_reason") != "completed"):
+            return False
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with gzip.open(path, "rb") as stream:
+            for block in iter(lambda: stream.read(1 << 20), b""):
+                size += len(block)
+                digest.update(block)
+    except (OSError, EOFError, zlib.error):
+        return False
+    return size > 0 and digest.hexdigest() == expected
+
+
+def _verify_on_disk_substage_and_drt(
+    run_dir: Path, route: Mapping[str, Any] | None = None,
+) -> Dict[str, Any]:
+    """Inspect `<run_dir>/substage_log.jsonl`, `5_1_grt.odb`, `5_2_drt_entry_stamp.json`, and `5_2_route.log`."""
+    res_sub = run_dir / "results" if (run_dir / "results").is_dir() else run_dir
+    sublog = run_dir / "substage_log.jsonl"
+    substage_rows: Dict[str, Dict[str, Any]] = {}
+    if sublog.is_file():
+        for line in sublog.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            sub = str(row.get("substage", "")).strip().lower()
+            if sub:
+                substage_rows[sub] = row
+
+    grt_odb = res_sub / "5_1_grt.odb"
+    has_grt_odb = grt_odb.is_file() and grt_odb.stat().st_size > 0
+    stamp_file = res_sub / "5_2_drt_entry_stamp.json"
+    has_stamp = False
+    stamp_rid = ""
+    stamp_run_mismatch = False
+    if stamp_file.is_file():
+        try:
+            sdoc = json.loads(stamp_file.read_text(encoding="utf-8"))
+            stamp_rid = str(sdoc.get("run_id") or "").strip()
+            if stamp_rid and stamp_rid != run_dir.name:
+                stamp_run_mismatch = True
+            elif sdoc.get("called") is True and sdoc.get("command") == "detailed_route":
+                has_stamp = True
+        except (OSError, ValueError):
+            has_stamp = False
+
+    has_log_entry = False
+    log_run_ids: set[str] = set()
+    log_run_mismatch = False
+    drt_logs = sorted(run_dir.glob("logs/**/5_2_route.log"))
+    if drt_logs:
+        ltxt = drt_logs[-1].read_text(encoding="utf-8", errors="ignore")
+        log_run_ids = set(re.findall(r"^CR2G_DRT_ENTERED\s+detailed_route\s+run_id=(\S+)", ltxt, flags=re.M))
+        log_run_mismatch = bool(log_run_ids - {run_dir.name})
+        if not log_run_mismatch and _DRT_LOG_ENTRY_RE.search(ltxt):
+            has_log_entry = True
+
+    drc_rpt = run_dir / "reports_orfs" / "5_route_drc.rpt"
+    final_drc_present = drc_rpt.is_file()
+    final_drc_count: int | None = None
+    if final_drc_present:
+        rtxt = drc_rpt.read_text(encoding="utf-8", errors="ignore")
+        if not rtxt.strip():
+            final_drc_count = 0
+        else:
+            markers = re.findall(r"violation type", rtxt, flags=re.IGNORECASE)
+            final_drc_count = len(markers) if markers else sum(1 for ln in rtxt.splitlines() if ln.strip())
+
+    ev_parts: List[str] = []
+    if has_stamp:
+        ev_parts.append("5_2_drt_entry_stamp.json")
+    if has_log_entry:
+        ev_parts.append("5_2_route.log")
+
+    entry_run_mismatch = bool(stamp_run_mismatch or log_run_mismatch)
+    compressed_grt_ok = (
+        not grt_odb.exists()
+        and has_stamp and stamp_rid == run_dir.name and has_log_entry and log_run_ids == {run_dir.name}
+        and final_drc_present
+        and _verify_compressed_grt_checkpoint(
+            res_sub / "5_1_grt.odb.gz", run_dir.name, substage_rows, route or {},
+        )
+    )
+    grt_checkpoint_verified = has_grt_odb or compressed_grt_ok
+    return {
+        "has_substage_log": bool(substage_rows),
+        "substages": substage_rows,
+        "grt_checkpoint_verified": grt_checkpoint_verified,
+        "has_drt_entry": bool(grt_checkpoint_verified and has_stamp and has_log_entry and not entry_run_mismatch),
+        # Timeout qualification continues to require the raw same-run checkpoint.
+        "has_run_bound_drt_entry": bool(
+            has_grt_odb and has_stamp and stamp_rid == run_dir.name and log_run_ids == {run_dir.name}
+        ),
+        "entry_run_mismatch": entry_run_mismatch,
+        "drt_entry_evidence": "+".join(ev_parts),
+        "final_drc_present": final_drc_present,
+        "final_drc_count": final_drc_count,
+    }
+
+
 @dataclass(frozen=True)
 class SignoffOutcomeRecord:
     """Decomposed physical, RCX, timing, LVS, and provenance verdict for one backend run."""
@@ -198,13 +342,41 @@ class SignoffOutcomeRecord:
     blockers: Tuple[str, ...]
     caveats: Tuple[str, ...]
 
+    cts_state: CheckState = CheckState.MISSING
+    grt_state: CheckState = CheckState.MISSING
+    drt_entered: bool | None = None
+    drt_entry_evidence: str = ""
+    artificial_timeout: bool = False
+    drt_budget_s: float | None = None
+    drt_elapsed_s: float | None = None
+    drt_timed_out: bool | None = None
+    on_disk_drt_timeout_verified: bool = False
+    final_route_drc_rpt_present: bool | None = None
+    termination_reason: str = ""
+
     @property
     def route_entered(self) -> bool:
-        return self.route_state in (
-            CheckState.CLEAN,
-            CheckState.FAIL,
-            CheckState.TIMEOUT,
-            CheckState.ABORT,
+        """True iff Detailed Route (`5_2_route`) was verifiably entered."""
+        if self.drt_entered is not None:
+            return bool(self.drt_entered)
+        return self.route_state in (CheckState.CLEAN, CheckState.FAIL)
+
+    @property
+    def qualified_drt_timeout(self) -> bool:
+        """True iff on-disk dual DRT entry, independent `substage_log.jsonl` timer record, and >=1,200 s runtime all hold."""
+        return bool(
+            self.on_disk_drt_timeout_verified is True
+            and self.grt_state == CheckState.CLEAN
+            and self.route_state == CheckState.TIMEOUT
+            and self.drt_entered is True
+            and _has_dual_drt_entry_evidence(self.drt_entry_evidence)
+            and self.drt_timed_out is True
+            and self.termination_reason in _QUALIFIED_DRT_TIMEOUT_REASONS
+            and not self.artificial_timeout
+            and self.drt_budget_s is not None
+            and self.drt_budget_s >= _MIN_QUALIFIED_DRT_BUDGET_S
+            and self.drt_elapsed_s is not None
+            and self.drt_elapsed_s >= max(_MIN_QUALIFIED_DRT_BUDGET_S, self.drt_budget_s) - _DRT_TIMEOUT_ELAPSED_TOL_S
         )
 
     @property
@@ -213,48 +385,86 @@ class SignoffOutcomeRecord:
         return bool(
             self.orfs_complete is True
             and self.route_state in (CheckState.CLEAN, CheckState.FAIL)
+            and self.drt_entered is True
             and self.rcx_state == CheckState.CLEAN
         )
 
     def to_training_targets(self) -> Dict[str, float]:
-        """Derive leak-free, non-fabricated supervision scalars & validity flags for GNN training."""
+        """Derive leak-free, non-fabricated supervision scalars & validity flags for GNN training.
+
+        Enforces the Five-PDK Stage-3 Pilot binary DRT target contract (`exp03/README.md`):
+        - `0` (`valid=1`): Completed DRT (`drt_entered is True`) with explicit final route DRC count == 0.
+        - `1` (`valid=1`): Completed DRT (`drt_entered is True`) with explicit final route DRC count > 0,
+          OR qualified full-budget DRT timeout (same-run dual entry evidence, supervisor timer
+          expiration, and elapsed DRT runtime >= max(1,200 s, configured budget) - tol).
+        - Masked (`valid=0`): Pre-DRT failure (`synth`/`floorplan`/`place`/`cts`/`grt`),
+          unknown completion, self-exit 124 without supervisor timer trigger, forced/artificial
+          timeout, `drt_entered=False`, or missing dual DRT-entry / final-DRC evidence.
+        Post-finish signoff DRC/LVS/timing outcomes are accounted separately.
+        """
+        pre_drt_abort = bool(
+            (self.route_state == CheckState.NOT_REACHED and self.orfs_complete is False)
+            or self.grt_state in (CheckState.FAIL, CheckState.TIMEOUT, CheckState.ABORT)
+            or self.cts_state in (CheckState.FAIL, CheckState.TIMEOUT, CheckState.ABORT)
+        )
         out: Dict[str, float] = {
             "route_entered": 1.0 if self.route_entered else 0.0,
-            "pre_route_abort": 1.0 if self.route_state == CheckState.NOT_REACHED and self.orfs_complete is False else 0.0,
+            "pre_route_abort": 1.0 if pre_drt_abort else 0.0,
             "final_measurements_valid": 1.0 if self.final_measurements_valid else 0.0,
         }
 
-        # 1. Physical route/DRC failure target:
-        #    NEVER valid when route was not reached (e.g. CTS abort) or reports are missing/errored!
-        if self.route_state in (CheckState.FAIL, CheckState.TIMEOUT, CheckState.ABORT) or (
-            self.route_state == CheckState.CLEAN and self.drc_state == CheckState.FAIL
-        ):
+        # 1. Binary Detailed-Route (`DRT`) failure target (`route_fail` / `route_fail_valid`)
+        explicit_completed_clean = bool(
+            self.route_state == CheckState.CLEAN
+            and self.drt_entered is True
+            and self.route_total_violations == 0
+            and self.final_route_drc_rpt_present is not False
+        )
+        explicit_completed_dirty = bool(
+            self.route_state == CheckState.FAIL
+            and self.drt_entered is True
+            and self.route_total_violations is not None
+            and self.route_total_violations > 0
+            and self.final_route_drc_rpt_present is not False
+        )
+        if explicit_completed_dirty or self.qualified_drt_timeout:
             out["route_fail"] = 1.0
             out["route_fail_valid"] = 1.0
-        elif self.route_state == CheckState.CLEAN and self.drc_state in (CheckState.CLEAN, CheckState.CLEAN_BEOL):
+        elif explicit_completed_clean:
             out["route_fail"] = 0.0
             out["route_fail_valid"] = 1.0
         else:
             out["route_fail"] = 0.0
             out["route_fail_valid"] = 0.0
 
-        # 2. Explicit DRT timeout indicator (only valid if Detailed Route was actually entered!)
-        if self.route_state == CheckState.TIMEOUT:
+        # 2. Explicit DRT timeout indicator (only valid on completed DRT or qualified full-budget DRT timeout)
+        if self.qualified_drt_timeout:
             out["route_timeout"] = 1.0
             out["route_timeout_valid"] = 1.0
-        elif self.route_state in (CheckState.CLEAN, CheckState.FAIL):
+        elif explicit_completed_clean or explicit_completed_dirty:
             out["route_timeout"] = 0.0
             out["route_timeout_valid"] = 1.0
         else:
             out["route_timeout"] = 0.0
             out["route_timeout_valid"] = 0.0
 
+        # 3. Separate post-finish signoff DRC target (qualified platforms only; masked on asap7/missing)
+        if self.drc_state == CheckState.FAIL:
+            out["signoff_drc_fail"] = 1.0
+            out["signoff_drc_fail_valid"] = 1.0
+        elif self.drc_state in (CheckState.CLEAN, CheckState.CLEAN_BEOL):
+            out["signoff_drc_fail"] = 0.0
+            out["signoff_drc_fail_valid"] = 1.0
+        else:
+            out["signoff_drc_fail"] = 0.0
+            out["signoff_drc_fail_valid"] = 0.0
+
         if self.drc_total_violations is not None and self.drc_total_violations >= 0:
             out["drc_total_violations"] = float(self.drc_total_violations)
         if self.route_total_violations is not None and self.route_total_violations >= 0:
             out["route_total_violations"] = float(self.route_total_violations)
 
-        # 3. Post-route area & SPEF-backed timing targets: ONLY emitted when final measurements exist!
+        # 4. Post-route area & SPEF-backed timing targets: ONLY emitted when final measurements exist!
         if (
             self.orfs_complete is True
             and self.route_state in (CheckState.CLEAN, CheckState.FAIL)
@@ -274,6 +484,8 @@ class SignoffOutcomeRecord:
 
     def to_dict(self) -> Dict[str, Any]:
         raw = asdict(self)
+        raw["cts_state"] = self.cts_state.value
+        raw["grt_state"] = self.grt_state.value
         raw["route_state"] = self.route_state.value
         raw["rcx_state"] = self.rcx_state.value
         raw["drc_state"] = self.drc_state.value
@@ -345,6 +557,13 @@ def parse_reports_directory(
             orfs_complete = False
 
     resolved_run_dir = Path(run_dir).resolve() if run_dir is not None else None
+    if resolved_run_dir is None:
+        sample_meta = _load_json_if_exists(rdir.parent / "metadata.json")
+        meta_rid = str((sample_meta or {}).get("run_id") or "").strip()
+        if meta_rid:
+            sibling_backend = rdir.parent.parent.parent / "backend" / meta_rid
+            if sibling_backend.is_dir():
+                resolved_run_dir = sibling_backend.resolve()
     if resolved_run_dir is not None and resolved_run_dir.is_dir():
         slog_ok, slog_fail = _verify_on_disk_stage_log(resolved_run_dir)
         if slog_ok is False:
@@ -398,7 +617,160 @@ def parse_reports_directory(
         if str(ep_doc.get("status", "")).upper() not in ("", "VALID", "CLEAN"):
             blockers.append("endpoint_check_invalid")
 
-    # 2. Detailed Route state (`route.json`)
+    # 2. Substage (`cts`, `grt`) & Detailed Route (`drt` / `route.json`) state
+    disk_sub = (
+        _verify_on_disk_substage_and_drt(resolved_run_dir, rt)
+        if (resolved_run_dir is not None and resolved_run_dir.is_dir())
+        else {
+            "has_substage_log": False,
+            "substages": {},
+            "grt_checkpoint_verified": None,
+            "has_drt_entry": None,
+            "has_run_bound_drt_entry": False,
+            "entry_run_mismatch": False,
+            "drt_entry_evidence": "",
+            "final_drc_present": None,
+            "final_drc_count": None,
+        }
+    )
+
+    cts_state = CheckState.MISSING
+    grt_state = CheckState.MISSING
+    drt_entered: bool | None = None
+    drt_entry_ev = ""
+    artificial_timeout = False
+    drt_budget_s: float | None = None
+    drt_elapsed_s: float | None = None
+    drt_timed_out: bool | None = None
+    drt_term_reason = ""
+    final_drc_rpt_present: bool | None = disk_sub["final_drc_present"]
+    termination_reason = ""
+    route_run_id_mismatch = bool(disk_sub.get("entry_run_mismatch", False))
+
+    cts_rc = _parse_int_or_none((rt or {}).get("cts_status"))
+    if cts_rc is None and "cts" in disk_sub["substages"]:
+        cts_rc = _parse_int_or_none(disk_sub["substages"]["cts"].get("status"))
+    if cts_rc == 0:
+        cts_state = CheckState.CLEAN
+    elif cts_rc in _TIMEOUT_EXIT_CODES:
+        cts_state = CheckState.TIMEOUT
+    elif cts_rc is not None and cts_rc != 0:
+        cts_state = CheckState.FAIL
+
+    grt_rc = _parse_int_or_none((rt or {}).get("grt_status"))
+    if grt_rc is None and "grt" in disk_sub["substages"]:
+        grt_rc = _parse_int_or_none(disk_sub["substages"]["grt"].get("status"))
+    grt_completed_flag = (rt or {}).get("grt_completed")
+    if disk_sub["has_substage_log"] and disk_sub["grt_checkpoint_verified"] is False:
+        grt_completed_flag = False
+    if cts_state in (CheckState.FAIL, CheckState.TIMEOUT):
+        grt_state = CheckState.NOT_REACHED
+    elif grt_rc == 0 and grt_completed_flag is not False:
+        grt_state = CheckState.CLEAN
+    elif grt_rc in _TIMEOUT_EXIT_CODES:
+        grt_state = CheckState.TIMEOUT
+    elif grt_rc is not None and grt_rc != 0:
+        grt_state = CheckState.FAIL
+    elif grt_completed_flag is True:
+        grt_state = CheckState.CLEAN
+    elif grt_completed_flag is False and grt_rc is None:
+        grt_state = CheckState.NOT_REACHED
+
+    if rt is not None:
+        if "final_route_drc_rpt_present" in rt and rt.get("final_route_drc_rpt_present") is not None:
+            final_drc_rpt_present = bool(rt.get("final_route_drc_rpt_present"))
+            if disk_sub["final_drc_present"] is False:
+                final_drc_rpt_present = False
+        drt_budget_s = _parse_float_or_none(rt.get("drt_timeout_s"))
+        drt_elapsed_s = _parse_float_or_none(rt.get("drt_elapsed_s"))
+        if isinstance(rt.get("drt_timed_out"), bool):
+            drt_timed_out = bool(rt["drt_timed_out"])
+        drt_term_reason = str(rt.get("drt_termination_reason", "")).strip()
+        artificial_timeout = bool(rt.get("artificial_timeout", False))
+        termination_reason = str(rt.get("termination_reason", "")).strip()
+        drt_entry_ev = str(rt.get("drt_entry_evidence", "")).strip()
+
+        rt_run_ids = [
+            str(x).strip()
+            for x in (
+                rt.get("run_tag"),
+                rt.get("backend_run"),
+                (rt.get("provenance") or {}).get("run_tag") if isinstance(rt.get("provenance"), dict) else None,
+            )
+            if isinstance(x, str) and x.strip()
+        ]
+        if len(set(rt_run_ids)) > 1:
+            route_run_id_mismatch = True
+        if (
+            resolved_run_dir is not None
+            and resolved_run_dir.is_dir()
+            and rt_run_ids
+            and resolved_run_dir.name not in rt_run_ids
+        ):
+            route_run_id_mismatch = True
+
+    on_disk_drt_timeout_verified = False
+    if "drt" in disk_sub["substages"]:
+        d_sub = disk_sub["substages"]["drt"]
+        g_sub = disk_sub["substages"].get("grt") or {}
+        disk_budget = _parse_float_or_none(d_sub.get("timeout_s"))
+        disk_elapsed = _parse_float_or_none(d_sub.get("elapsed_s"))
+        if drt_budget_s is None:
+            drt_budget_s = disk_budget
+        elif disk_budget is not None:
+            drt_budget_s = min(drt_budget_s, disk_budget)
+        if drt_elapsed_s is None:
+            drt_elapsed_s = disk_elapsed
+        elif disk_elapsed is not None:
+            drt_elapsed_s = min(drt_elapsed_s, disk_elapsed)
+        if isinstance(d_sub.get("timed_out"), bool):
+            if d_sub["timed_out"] is False:
+                drt_timed_out = False
+            elif drt_timed_out is None:
+                drt_timed_out = bool(d_sub["timed_out"])
+        if bool(d_sub.get("artificial_timeout", False)):
+            artificial_timeout = True
+        disk_d_term = str(d_sub.get("termination_reason", "")).strip()
+        if disk_d_term and not drt_term_reason:
+            drt_term_reason = disk_d_term
+        if disk_d_term and (not termination_reason or "nonzero_exit" in disk_d_term):
+            termination_reason = f"drt_{disk_d_term}" if not disk_d_term.startswith("drt_") else disk_d_term
+
+        on_disk_drt_timeout_verified = bool(
+            resolved_run_dir is not None
+            and resolved_run_dir.is_dir()
+            and not route_run_id_mismatch
+            and disk_sub["has_run_bound_drt_entry"]
+            and g_sub.get("run_id") == resolved_run_dir.name
+            and d_sub.get("run_id") == resolved_run_dir.name
+            and _parse_int_or_none(g_sub.get("status")) == 0
+            and _parse_int_or_none(d_sub.get("status")) == 124
+            and d_sub.get("timed_out") is True
+            and not bool(d_sub.get("artificial_timeout", False))
+            and disk_d_term == "budget_timeout"
+            and disk_budget is not None
+            and disk_budget >= _MIN_QUALIFIED_DRT_BUDGET_S
+            and disk_elapsed is not None
+            and disk_elapsed >= max(_MIN_QUALIFIED_DRT_BUDGET_S, disk_budget) - _DRT_TIMEOUT_ELAPSED_TOL_S
+        )
+
+    if drt_budget_s is not None and drt_budget_s < _MIN_QUALIFIED_DRT_BUDGET_S:
+        artificial_timeout = True
+    if disk_sub["drt_entry_evidence"]:
+        # Prefer on-disk verified evidence when bound to a live run_dir
+        drt_entry_ev = str(disk_sub["drt_entry_evidence"])
+    if route_run_id_mismatch:
+        blockers.append("route_run_id_mismatch")
+
+    # Never infer `drt_timed_out=True` from summary `termination_reason` alone!
+    self_exit_without_timer = bool(
+        drt_timed_out is False
+        or "nonzero_exit" in termination_reason
+        or "nonzero_exit" in drt_term_reason
+        or "killed_sigkill" in termination_reason
+        or "killed_sigkill" in drt_term_reason
+    )
+
     route_v: int | None = None
     route_exit: int | None = None
     pre_route_failed = bool(
@@ -406,9 +778,17 @@ def parse_reports_directory(
         and orfs_fail_stage is not None
         and orfs_fail_stage.lower() in _PRE_ROUTE_STAGES
     )
-    if pre_route_failed:
+    grt_pre_drt_failed = grt_state in (CheckState.TIMEOUT, CheckState.FAIL, CheckState.ABORT)
+
+    if pre_route_failed or cts_state in (CheckState.FAIL, CheckState.TIMEOUT):
         route_state = CheckState.NOT_REACHED
-        blockers.append(f"pre_route_abort_{orfs_fail_stage.lower()}")  # type: ignore[union-attr]
+        drt_entered = False
+        fail_lbl = (orfs_fail_stage or "cts").lower()
+        blockers.append(f"pre_route_abort_{fail_lbl}")
+    elif grt_pre_drt_failed:
+        route_state = CheckState.NOT_REACHED
+        drt_entered = False
+        blockers.append("pre_drt_grt_timeout" if grt_state == CheckState.TIMEOUT else "pre_drt_grt_failed")
     elif rt is None:
         if orfs_complete is False and (orfs_fail_stage or "").lower() == "route":
             route_state = CheckState.ABORT
@@ -418,16 +798,38 @@ def parse_reports_directory(
             blockers.append("route_report_missing")
     else:
         st_raw = str(rt.get("status", "unknown")).strip().lower()
-        route_v = _extract_violation_count(rt)
-        route_exit = _parse_int_or_none(rt.get("route_stage_status"))
-        completed_flag = rt.get("completed")
-        if st_raw == "timeout" or route_exit in _TIMEOUT_EXIT_CODES:
+        if "final_route_drc_violations" in rt and rt.get("final_route_drc_violations") is not None:
+            route_v = _parse_int_or_none(rt.get("final_route_drc_violations"))
+        else:
+            route_v = _extract_violation_count(rt)
+        if disk_sub["final_drc_present"] is True and disk_sub["final_drc_count"] is not None:
+            route_v = int(disk_sub["final_drc_count"])
+
+        route_exit = _parse_int_or_none(rt.get("drt_status", rt.get("route_stage_status")))
+        completed_flag = rt.get("drt_completed", rt.get("completed"))
+
+        raw_drt_entered = rt.get("drt_entered")
+        if raw_drt_entered is False or route_run_id_mismatch:
+            drt_entered = False
+        elif raw_drt_entered is True:
+            # Fail-closed: require GRT completion + dual entry evidence (`stamp` + `log`) + on-disk match
+            grt_ok = grt_state == CheckState.CLEAN or rt.get("grt_completed") is True
+            disk_ok = (disk_sub["has_drt_entry"] is not False)
+            drt_entered = bool(grt_ok and _has_dual_drt_entry_evidence(drt_entry_ev) and disk_ok)
+        elif disk_sub["has_drt_entry"] is not None:
+            drt_entered = bool(disk_sub["has_drt_entry"])
+
+        if (st_raw == "timeout" or route_exit in _TIMEOUT_EXIT_CODES) and not self_exit_without_timer:
             route_state = CheckState.TIMEOUT
             blockers.append("route_timeout")
+        elif (st_raw == "timeout" or route_exit in _TIMEOUT_EXIT_CODES) and self_exit_without_timer:
+            route_state = CheckState.ABORT
+            blockers.append("drt_self_exit_without_timer")
         elif st_raw in ("unknown", "not_reached") and route_exit is None and route_v is None:
             # Upstream `extract_route.py` writes `status="unknown", completed=False, route_stage_status=None`
             # whenever `stage_log.jsonl` has no `route` stage entry (abort was at synth/floorplan/place/cts).
             route_state = CheckState.NOT_REACHED
+            drt_entered = False
             blockers.append("route_not_reached")
         elif st_raw == "missing":
             route_state = CheckState.MISSING
@@ -438,11 +840,40 @@ def parse_reports_directory(
         elif completed_flag is False:
             route_state = CheckState.ABORT
             blockers.append("route_incomplete")
-        elif st_raw == "clean" and completed_flag is True and (route_exit in (None, 0)) and route_v == 0:
+        elif drt_entered is False:
+            route_state = CheckState.UNVERIFIED
+            blockers.append("drt_entry_not_verified")
+        elif (
+            st_raw == "clean"
+            and completed_flag is True
+            and (route_exit in (None, 0))
+            and route_v == 0
+            and final_drc_rpt_present is not False
+        ):
             route_state = CheckState.CLEAN
-        elif (route_v is not None and route_v > 0) or st_raw in ("fail", "dirty", "violations"):
+            if drt_entered is None:
+                drt_entered = True
+        elif (
+            completed_flag is True
+            and (route_exit in (None, 0))
+            and route_v is not None
+            and route_v > 0
+            and final_drc_rpt_present is not False
+        ):
             route_state = CheckState.FAIL
+            if drt_entered is None:
+                drt_entered = True
             blockers.append("route_residual_violations")
+        elif (route_v is not None and route_v > 0) or st_raw in ("fail", "dirty", "violations"):
+            # Non-completed or missing explicit final report -> ABORT / UNVERIFIED so binary target stays masked!
+            if final_drc_rpt_present is False or completed_flag is not True:
+                route_state = CheckState.ABORT
+                blockers.append("route_incomplete")
+            else:
+                route_state = CheckState.FAIL
+                if drt_entered is None:
+                    drt_entered = True
+                blockers.append("route_residual_violations")
         else:
             route_state = CheckState.UNVERIFIED
             blockers.append(f"route_unverified_{st_raw}")
@@ -493,6 +924,9 @@ def parse_reports_directory(
         if exit_c in _TIMEOUT_EXIT_CODES or st_raw == "timeout":
             drc_state = CheckState.TIMEOUT
             blockers.append("drc_timeout")
+        elif st_raw == "skipped":
+            drc_state = CheckState.SKIPPED
+            blockers.append("drc_skipped_not_strict")
         elif st_raw == "error" or (exit_c is not None and exit_c != 0 and (drc_v is None or drc_v < 0)):
             drc_state = CheckState.ERROR
             blockers.append("drc_tool_error")
@@ -521,7 +955,10 @@ def parse_reports_directory(
         st_raw = str(lvs.get("status", "unknown")).strip().lower()
         lvs_mm = _parse_int_or_none(lvs.get("mismatch_count"))
         lvs_rule_sha = str(lvs.get("rule_sha256", "")).strip().lower()
-        if st_raw == "clean" and lvs_mm == 0:
+        if st_raw == "timeout":
+            lvs_state = CheckState.TIMEOUT
+            blockers.append("lvs_timeout")
+        elif st_raw == "clean" and lvs_mm == 0:
             lvs_state = CheckState.CLEAN
         elif st_raw == "skipped":
             lvs_state = CheckState.SKIPPED
@@ -699,9 +1136,14 @@ def parse_reports_directory(
             for b in (
                 "route_timeout",
                 "route_incomplete",
+                "drt_self_exit_without_timer",
                 "route_residual_violations",
+                "pre_drt_grt_timeout",
+                "pre_drt_grt_failed",
                 "drc_violations",
                 "drc_dirty",
+                "drc_timeout",
+                "lvs_timeout",
                 "lvs_mismatch",
                 "timing_or_drv_violation",
                 "orfs_incomplete",
@@ -746,4 +1188,15 @@ def parse_reports_directory(
         strict_verdict=strict_verdict,
         blockers=tuple(dict.fromkeys(blockers)),
         caveats=tuple(dict.fromkeys(caveats)),
+        cts_state=cts_state,
+        grt_state=grt_state,
+        drt_entered=drt_entered,
+        drt_entry_evidence=drt_entry_ev,
+        artificial_timeout=artificial_timeout,
+        drt_budget_s=drt_budget_s,
+        drt_elapsed_s=drt_elapsed_s,
+        drt_timed_out=drt_timed_out,
+        on_disk_drt_timeout_verified=on_disk_drt_timeout_verified,
+        final_route_drc_rpt_present=final_drc_rpt_present,
+        termination_reason=termination_reason,
     )

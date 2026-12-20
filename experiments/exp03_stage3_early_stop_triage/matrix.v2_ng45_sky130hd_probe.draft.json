@@ -1,0 +1,162 @@
+{
+  "schema": "cross_r2g.stage3_sampling_matrix.v2.draft",
+  "status": "draft_probe_not_frozen",
+  "case_prefix": "s3v2p",
+  "lineage_accounting": {
+    "sampled_designs_total": 10,
+    "conservative_lineage_groups_total": 9,
+    "shared_lineage_groups": {
+      "vtr_flow_benchmarks": ["arm_core", "koios_gemm_layer"]
+    },
+    "note": "arm_core and koios_gemm_layer both resolve to suite:vtr_flow_benchmarks under conservative corpus lineage rules and are co-assigned to the development split. Probe targets Nangate45 and Sky130HD first to measure per-stage failure propagation (place vs grt vs drt) before freezing matrix.v2 or scaling to 5 PDKs."
+  },
+  "source_root": "/data1/zhangdy/RTL/external_benchmarks_nangate45_expand_success_rtl_2026-04-12",
+  "designs": [
+    {
+      "source": "verilog_axi_axi_crossbar",
+      "slug": "axi_crossbar",
+      "top": "axi_crossbar",
+      "clock_port": "clk",
+      "family": "verilog_axi",
+      "split": "development",
+      "rtl_sha256": "e575b6fb65df6b7fab96c561282d5e438a690ed69bc464565cced6dda85b116b"
+    },
+    {
+      "source": "aes_core",
+      "slug": "aes_core",
+      "top": "aes_core",
+      "clock_port": "clk",
+      "family": "aes",
+      "split": "development",
+      "rtl_sha256": "6df48d8b78ccc8e46d76cda2378c646bf44e03029e54e78fa40420e98371af7f"
+    },
+    {
+      "source": "biriscv_core",
+      "slug": "biriscv_core",
+      "top": "riscv_core",
+      "clock_port": "clk_i",
+      "family": "biriscv",
+      "split": "development",
+      "rtl_sha256": "6b9746e865bda9cf75f7257676edca7480443c18fdf56e676ec71ae443dcf811"
+    },
+    {
+      "source": "arm_core",
+      "slug": "arm_core",
+      "top": "arm_core",
+      "clock_port": "i_clk",
+      "family": "vtr_flow_benchmarks",
+      "split": "development",
+      "rtl_sha256": "04e0f8975564cc35748f22f15a4c4a3159e7626443070cd086eea7c07f2a3014"
+    },
+    {
+      "source": "koios_gemm_layer",
+      "slug": "koios_gemm_layer",
+      "top": "gemm_layer",
+      "clock_port": "s00_axi_aclk",
+      "family": "vtr_flow_benchmarks",
+      "split": "development",
+      "rtl_sha256": "74b3fea66e330c5d061c7cd69e73a92706d55872b1c6f8a38f625c7c982f2e10"
+    },
+    {
+      "source": "r8051_core",
+      "slug": "r8051_core",
+      "top": "r8051",
+      "clock_port": "clk",
+      "family": "r8051",
+      "split": "development",
+      "rtl_sha256": "4a5a734e1de588b6f964fd6204b0e5c4968eada6100530ce88779b051f7fe6a0"
+    },
+    {
+      "source": "opdb_dynamic_node_2dmesh_network_2dmesh",
+      "slug": "opdb_dynamic_node_2dmesh",
+      "top": "dynamic_node_top_wrap",
+      "clock_port": "clk",
+      "family": "opdb_openpiton",
+      "split": "calibration",
+      "rtl_sha256": "475cf11c8dd61575a86fda60f478be9b98313833bd15650d1a130880f6f0e618"
+    },
+    {
+      "source": "uart16550_top",
+      "slug": "uart16550_top",
+      "top": "uart_top",
+      "clock_port": "wb_clk_i",
+      "family": "uart16550",
+      "split": "calibration",
+      "rtl_sha256": "1ad32b08f7243c996504630b75e0255730ed3a2279d911ec13371cd2e0094758"
+    },
+    {
+      "source": "picorv32_axi",
+      "slug": "picorv32_axi",
+      "top": "picorv32_axi",
+      "clock_port": "clk",
+      "family": "picorv32",
+      "split": "holdout",
+      "rtl_sha256": "0836050971b3c6cdd28ac3b1e5719a67fb645161912bef1e472e63995ceb0622"
+    },
+    {
+      "source": "kleine_riscv_core",
+      "slug": "kleine_riscv_core",
+      "top": "core",
+      "clock_port": "clk",
+      "family": "kleine_riscv",
+      "split": "holdout",
+      "rtl_sha256": "8bdfc9bb04a70d32cd117c99f68bac4c3f478611f00f08d0ca2141ab6f323e71"
+    },
+    {
+      "source_root": "data/raw/four_stage_heterograph_10designs_20261128",
+      "source": "vtr_verilog_to_routing_min_odin_ii_regression_test_benchmark_verilog_common_sdffe",
+      "slug": "sdffe",
+      "top": "sdffe",
+      "clock_port": "CLK",
+      "family": "vtr_odin_test",
+      "split": "infrastructure",
+      "rtl_sha256": "9600f00847177f96685c768983f0dae27a88ff98ddf9be3987060d7db8c00e02"
+    }
+  ],
+  "platforms": {
+    "nangate45": {
+      "reference_period_ps": 20000,
+      "sdc_time_unit": "ns",
+      "min_core_side_um": 32,
+      "expected_pvt": {"corner": "typical", "voltage_v": 1.1, "temperature_c": 25},
+      "make": {}
+    },
+    "sky130hd": {
+      "reference_period_ps": 80000,
+      "sdc_time_unit": "ns",
+      "min_core_side_um": 35,
+      "expected_pvt": {"corner": "TT", "voltage_v": 1.8, "temperature_c": 25},
+      "make": {}
+    }
+  },
+  "flow": {
+    "or_seed": 17,
+    "threads": 4,
+    "max_parallel_cases": 4,
+    "grt_timeout_s": 600,
+    "drt_timeout_s": 1200,
+    "finish_timeout_s": 600,
+    "core_aspect_ratio": 1.0,
+    "core_margin_um": 2,
+    "place_density_lb_addon": 0.15
+  },
+  "clock": {
+    "setup_margin_multiplier": 1.2,
+    "io_delay_fraction_of_reference": 0.05,
+    "setup_uncertainty_fraction_of_reference": 0.03,
+    "hold_uncertainty_ps": 20
+  },
+  "profiles": [
+    {"id": "baseline", "core_utilization_pct": 40, "clock_multiplier": 1.0, "place_density_lb_addon": 0.15},
+    {"id": "floorplan_high_util", "core_utilization_pct": 68, "clock_multiplier": 1.0, "place_density_lb_addon": 0.20},
+    {"id": "floorplan_extreme_util", "core_utilization_pct": 80, "clock_multiplier": 1.0, "place_density_lb_addon": 0.28}
+  ],
+  "calibration": {
+    "mode": "offline_observation",
+    "risk_thresholds": [0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99],
+    "min_distinct_clean_families": 3,
+    "min_distinct_failed_families": 3,
+    "max_missed_clean_family_rate": 0.05,
+    "one_sided_confidence": 0.95
+  }
+}

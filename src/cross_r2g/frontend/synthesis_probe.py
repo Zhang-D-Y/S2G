@@ -33,7 +33,7 @@ def build_mapped_sta_tcl(
             "check_setup -verbose -unconstrained_endpoints -no_clock -loops -generated_clocks",
             "puts S2G_CHECK_SETUP_END",
             'puts "S2G_ENDPOINTS [llength [sta::endpoints]]"',
-            f"report_checks -path_delay max -group_count {max_paths} -endpoint_count 1 "
+            f"report_checks -path_delay max -group_path_count {max_paths} -endpoint_path_count 1 "
             f"-fields {{input_pin slew cap fanout}} -format json > {tcl_quote(paths_json)}",
             'puts "S2G_SETUP_WS [sta::worst_slack_cmd max]"',
             'puts "S2G_HOLD_WS [sta::worst_slack_cmd min]"',

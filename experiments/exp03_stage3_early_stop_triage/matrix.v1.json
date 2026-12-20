@@ -1,0 +1,52 @@
+{
+  "schema": "cross_r2g.stage3_sampling_matrix.v1",
+  "source_root": "data/raw/four_stage_heterograph_10designs_20261128",
+  "designs": [
+    {"source": "matmul", "top": "matrix_multiplication", "clock_port": "clk", "family": "matrix_multiplication", "split": "development", "rtl_sha256": "bd76e0e37081396c2d9ffa656341b65c9d40c4ece2439e4c330ea5ed74c02760"},
+    {"source": "qspiflash_dual", "top": "dualflexpress", "clock_port": "i_clk", "family": "zipcpu_qspi_flash", "split": "development", "rtl_sha256": "ffe4ff631c54c3e565fd8a1de6028b35bdb75f9a83c42a4fb2ab0a799ce4f065"},
+    {"source": "serv_synth_wrapper", "top": "serv_synth_wrapper", "clock_port": "clk", "family": "serv_cpu", "split": "development", "rtl_sha256": "c832889e3072a34839519eaeb0e441d0e93d7962b084220fad142bb631d08822"},
+    {"source": "verilog_axis_axis_pipeline_register", "top": "axis_pipeline_register", "clock_port": "clk", "family": "verilog_axis", "split": "calibration", "rtl_sha256": "a77b0a1c05607325dacd68e193b28dd9c857c85783fee142e93cd5228c1c2dcb"},
+    {"source": "spi_master_core", "top": "SPI_Master", "clock_port": "i_Clk", "family": "nandland_spi_master", "split": "holdout", "rtl_sha256": "61bcaf5c4f81ef1f6bb247114ac51155e32ed714eca371f207a0793928771842"},
+    {"source": "wb2axip_axilrd2wbsp", "top": "axilrd2wbsp", "clock_port": "i_clk", "family": "wb2axip", "split": "holdout", "rtl_sha256": "8d7ad17cd909935edf7e5a0965414140742d06fc9372319a8711f3f2aa225a30"},
+    {"source": "vtr_verilog_to_routing_min_odin_ii_regression_test_benchmark_verilog_common_sdffe", "top": "sdffe", "clock_port": "CLK", "family": "vtr_odin_test", "split": "infrastructure", "rtl_sha256": "9600f00847177f96685c768983f0dae27a88ff98ddf9be3987060d7db8c00e02"}
+  ],
+  "platforms": {
+    "gf180": {"reference_period_ps": 100000, "sdc_time_unit": "ns", "min_core_side_um": 105, "expected_pvt": {"corner": "TC", "voltage_v": 5.0, "temperature_c": 25}, "make": {"CORNER": "TC", "TRACK_OPTION": "9t", "METAL_OPTION": "5LM_1TM", "KVALUE": "9", "POWER_OPTION": "5v0"}},
+    "sky130hd": {"reference_period_ps": 50000, "sdc_time_unit": "ns", "min_core_side_um": 35, "expected_pvt": {"corner": "TT", "voltage_v": 1.8, "temperature_c": 25}, "make": {}},
+    "sky130hs": {"reference_period_ps": 50000, "sdc_time_unit": "ns", "min_core_side_um": 35, "expected_pvt": {"corner": "TT", "voltage_v": 1.8, "temperature_c": 25}, "make": {}},
+    "nangate45": {"reference_period_ps": 12000, "sdc_time_unit": "ns", "min_core_side_um": 32, "expected_pvt": {"corner": "typical", "voltage_v": 1.1, "temperature_c": 25}, "make": {}},
+    "asap7": {"reference_period_ps": 4000, "sdc_time_unit": "ps", "min_core_side_um": 0, "expected_pvt": {"corner": "TC", "voltage_v": 0.7, "temperature_c": 25}, "make": {"CORNER": "TC", "ASAP7_USE_VT": "RVT", "LIB_MODEL": "NLDM"}}
+  },
+  "flow": {
+    "or_seed": 17,
+    "threads": 4,
+    "max_parallel_cases": 4,
+    "grt_timeout_s": 600,
+    "drt_timeout_s": 1200,
+    "finish_timeout_s": 600,
+    "core_aspect_ratio": 1.0,
+    "core_margin_um": 2,
+    "place_density_lb_addon": 0.15
+  },
+  "clock": {
+    "setup_margin_multiplier": 1.2,
+    "io_delay_fraction_of_reference": 0.05,
+    "setup_uncertainty_fraction_of_reference": 0.03,
+    "hold_uncertainty_ps": 20
+  },
+  "profiles": [
+    {"id": "baseline", "core_utilization_pct": 35, "clock_multiplier": 1.0},
+    {"id": "clock_tight", "core_utilization_pct": 35, "clock_multiplier": 0.85},
+    {"id": "floorplan_medium", "core_utilization_pct": 50, "clock_multiplier": 1.0},
+    {"id": "floorplan_tight", "core_utilization_pct": 65, "clock_multiplier": 1.0},
+    {"id": "joint_tight", "core_utilization_pct": 65, "clock_multiplier": 0.85}
+  ],
+  "calibration": {
+    "mode": "offline_observation",
+    "risk_thresholds": [0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99],
+    "min_distinct_clean_families": 3,
+    "min_distinct_failed_families": 3,
+    "max_missed_clean_family_rate": 0.05,
+    "one_sided_confidence": 0.95
+  }
+}

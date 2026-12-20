@@ -49,6 +49,7 @@ class TriageThresholds:
     min_positive_layout_shift: float = 0.05
     max_backend_retries_before_escalate: int = 2
     max_uncertainty_for_early_stop: float = 0.25
+    max_recoverable_setup_deficit_fo4: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -162,16 +163,29 @@ def decide_stage3_triage(
             ),
         )
 
-    # 5. Positive layout-induced risk shift or low synthesis risk -> cheap L1/L2 backend repair
+    # 5. Require evidence for a backend intervention on low-topology-risk runs.
+    positive_layout_shift = shift - obs.place_risk_uncertainty > cfg.min_positive_layout_shift
+    mild_setup_deficit = (
+        not topo_slack_bad
+        and cfg.min_acceptable_slack_fo4 - cfg.max_recoverable_setup_deficit_fo4
+        <= conservative_lower_slack <= conservative_upper_slack < cfg.min_acceptable_slack_fo4
+    )
+    if obs.r_topo < cfg.moderate_topo_risk_min and (positive_layout_shift or mild_setup_deficit):
+        return TriageDecision(
+            action=TriageAction.BACKEND_REPAIR_L1_L2,
+            stage_belief_shift=shift,
+            evidence_status="layout_shift_or_recoverable_backend",
+            rationale=(
+                "Low topology risk with evidence of a positive placement risk shift "
+                "or a mild placement-stage setup deficit."
+            ),
+        )
+
     return TriageDecision(
-        action=TriageAction.BACKEND_REPAIR_L1_L2,
+        action=TriageAction.CONTINUE_TO_SIGNOFF,
         stage_belief_shift=shift,
-        evidence_status="layout_shift_or_recoverable_backend",
-        rationale=(
-            f"Post-placement risk/timing violation with low synthesis-stage risk "
-            f"(R_topo={obs.r_topo:.2f}, R_place={obs.r_place:.2f}, shift={shift:+.2f}); "
-            "early-stopping before detailed route for L1/L2 backend recipe."
-        ),
+        evidence_status="unattributed_risk_continue",
+        rationale="The current stage evidence does not support a targeted intervention.",
     )
 
 

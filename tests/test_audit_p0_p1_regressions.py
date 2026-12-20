@@ -79,6 +79,8 @@ class TestAuditP0P1Regressions(unittest.TestCase):
     # ------------------------------------------------------------------
     def test_p0_1_report_parser_catches_total_violations_and_timeout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
+            # Case 1a: Completed DRT clean (`route=0`), post-finish signoff `drc=17` violations ->
+            #          `route_fail=0` (DRT succeeded) while `signoff_drc_fail=1` & `strict_verdict=DIRTY`!
             rdir = Path(tmp) / "reports_drc17"
             rdir.mkdir()
             (rdir / "ppa.json").write_text(json.dumps({
@@ -87,7 +89,13 @@ class TestAuditP0P1Regressions(unittest.TestCase):
                 "summary": {"timing": {"setup_wns": 0.12, "hold_wns": 0.04, "max_cap_violations": 0, "max_slew_violations": 0}},
             }))
             (rdir / "route.json").write_text(json.dumps({
-                "status": "clean", "total_violations": 0, "completed": True, "route_stage_status": 0, "backend_run": "RUN_1"
+                "status": "clean",
+                "total_violations": 0,
+                "final_route_drc_rpt_present": True,
+                "final_route_drc_violations": 0,
+                "completed": True,
+                "route_stage_status": 0,
+                "backend_run": "RUN_1",
             }))
             (rdir / "drc.json").write_text(json.dumps({
                 "status": "dirty", "total_violations": 17, "exit_code": 0, "run_tag": "RUN_1", "gds_sha256": "abc"
@@ -97,27 +105,203 @@ class TestAuditP0P1Regressions(unittest.TestCase):
             }))
 
             out_drc = parse_reports_directory(rdir)
+            self.assertEqual(out_drc.route_state, CheckState.CLEAN)
             self.assertEqual(out_drc.drc_state, CheckState.FAIL)
             self.assertEqual(out_drc.drc_total_violations, 17)
             self.assertEqual(out_drc.strict_verdict, StrictSignoffVerdict.DIRTY)
             t_drc = out_drc.to_training_targets()
-            self.assertEqual(t_drc["route_fail"], 1.0)
+            self.assertEqual(t_drc["route_fail"], 0.0)
             self.assertEqual(t_drc["route_fail_valid"], 1.0)
+            self.assertEqual(t_drc["signoff_drc_fail"], 1.0)
+            self.assertEqual(t_drc["signoff_drc_fail_valid"], 1.0)
 
-            # Case 2: DRT timeout (exit 124), `total_violations: null`, no drc.json produced
-            tdir = Path(tmp) / "reports_timeout"
-            tdir.mkdir()
-            (tdir / "ppa.json").write_text(json.dumps({"orfs_status": "fail", "orfs_fail_stage": "route"}))
-            (tdir / "route.json").write_text(json.dumps({
+            # Case 1b: Completed DRT with explicit nonzero residual (`5_route_drc.rpt` = 17) -> `route_fail=1, valid=1`
+            rfdir = Path(tmp) / "reports_drt_residual17"
+            rfdir.mkdir()
+            (rfdir / "ppa.json").write_text(json.dumps({"orfs_status": "complete"}))
+            (rfdir / "route.json").write_text(json.dumps({
+                "status": "fail",
+                "total_violations": 17,
+                "final_route_drc_rpt_present": True,
+                "final_route_drc_violations": 17,
+                "completed": True,
+                "drt_completed": True,
+                "route_stage_status": 0,
+            }))
+            out_rf = parse_reports_directory(rfdir)
+            self.assertEqual(out_rf.route_state, CheckState.FAIL)
+            self.assertEqual(out_rf.route_total_violations, 17)
+            t_rf = out_rf.to_training_targets()
+            self.assertEqual(t_rf["route_fail"], 1.0)
+            self.assertEqual(t_rf["route_fail_valid"], 1.0)
+            self.assertEqual(t_rf["route_timeout"], 0.0)
+
+            # Case 2a: Bare `make route` exit 124 WITHOUT substage DRT-entry evidence -> MASKED (`valid=0`)!
+            tdir_unv = Path(tmp) / "reports_timeout_unverified"
+            tdir_unv.mkdir()
+            (tdir_unv / "ppa.json").write_text(json.dumps({"orfs_status": "fail", "orfs_fail_stage": "route"}))
+            (tdir_unv / "route.json").write_text(json.dumps({
                 "status": "timeout", "total_violations": None, "completed": False, "route_stage_status": 124
             }))
-            out_to = parse_reports_directory(tdir)
+            out_unv = parse_reports_directory(tdir_unv)
+            self.assertEqual(out_unv.route_state, CheckState.TIMEOUT)
+            self.assertIsNone(out_unv.drt_entered)
+            self.assertFalse(out_unv.qualified_drt_timeout)
+            self.assertEqual(out_unv.to_training_targets()["route_fail_valid"], 0.0)
+
+            # Case 2b: Pre-DRT GRT timeout (`grt_status=124, grt_completed=False`) -> `NOT_REACHED`, MASKED (`valid=0`)
+            tdir_grt = Path(tmp) / "reports_grt_timeout"
+            tdir_grt.mkdir()
+            (tdir_grt / "ppa.json").write_text(json.dumps({"orfs_status": "fail", "orfs_fail_stage": "route"}))
+            (tdir_grt / "route.json").write_text(json.dumps({
+                "status": "not_reached",
+                "grt_status": 124,
+                "grt_completed": False,
+                "drt_entered": False,
+                "completed": False,
+                "route_stage_status": 124,
+            }))
+            out_grt = parse_reports_directory(tdir_grt)
+            self.assertEqual(out_grt.grt_state, CheckState.TIMEOUT)
+            self.assertEqual(out_grt.route_state, CheckState.NOT_REACHED)
+            self.assertEqual(out_grt.to_training_targets()["route_fail_valid"], 0.0)
+
+            # Case 2c: Forced short DRT timeout (`drt_entered=True`, `drt_timeout_s=0.05 < 1200`) -> MASKED (`valid=0`)
+            tdir_art = Path(tmp) / "reports_artificial_timeout"
+            tdir_art.mkdir()
+            (tdir_art / "ppa.json").write_text(json.dumps({"orfs_status": "fail", "orfs_fail_stage": "route"}))
+            (tdir_art / "route.json").write_text(json.dumps({
+                "status": "timeout",
+                "grt_status": 0,
+                "grt_completed": True,
+                "drt_status": 124,
+                "drt_entered": True,
+                "drt_entry_evidence": "5_2_drt_entry_stamp.json+5_2_route.log",
+                "drt_timeout_s": 0.05,
+                "completed": False,
+                "route_stage_status": 124,
+            }))
+            out_art = parse_reports_directory(tdir_art)
+            self.assertEqual(out_art.route_state, CheckState.TIMEOUT)
+            self.assertTrue(out_art.drt_entered)
+            self.assertTrue(out_art.artificial_timeout)
+            self.assertEqual(out_art.to_training_targets()["route_fail_valid"], 0.0)
+
+            # Case 2d-summary-only (Round-4 Gap 1 counterexample):
+            # Summary-only `route.json` WITHOUT on-disk dual entry files (`5_2_drt_entry_stamp.json` + `5_2_route.log`)
+            # and WITHOUT independent `substage_log.jsonl` timer record MUST stay MASKED (`valid=0`),
+            # both when `drt_timed_out` is omitted AND when `drt_timed_out=True` is claimed in `route.json`!
+            for tag, extra_to in (("inferred_from_reason", {}), ("claimed_in_summary", {"drt_timed_out": True})):
+                tdir_sum = Path(tmp) / f"reports_summary_only_{tag}"
+                tdir_sum.mkdir()
+                (tdir_sum / "ppa.json").write_text(json.dumps({"orfs_status": "fail", "orfs_fail_stage": "route"}))
+                sum_payload = {
+                    "status": "timeout",
+                    "total_violations": None,
+                    "grt_status": 0,
+                    "grt_completed": True,
+                    "drt_status": 124,
+                    "drt_entered": True,
+                    "drt_entry_evidence": "5_2_drt_entry_stamp.json+5_2_route.log",
+                    "drt_timeout_s": 1200.0,
+                    "drt_elapsed_s": 1200.2,
+                    "termination_reason": "drt_budget_timeout",
+                    "artificial_timeout": False,
+                    "completed": False,
+                    "route_stage_status": 124,
+                    "run_tag": "RUN_QTO_SUM",
+                    "backend_run": "RUN_QTO_SUM",
+                }
+                sum_payload.update(extra_to)
+                (tdir_sum / "route.json").write_text(json.dumps(sum_payload))
+                out_sum = parse_reports_directory(tdir_sum)
+                self.assertFalse(out_sum.on_disk_drt_timeout_verified)
+                self.assertFalse(out_sum.qualified_drt_timeout)
+                self.assertEqual(out_sum.to_training_targets()["route_fail_valid"], 0.0)
+
+            # Case 2d-artifact-backed: Qualified full-budget (`1,200 s`) DRT timeout WITH on-disk same-run
+            # dual entry artifacts AND independent `substage_log.jsonl` timer record -> `route_fail=1, valid=1`!
+            run_qto = Path(tmp) / "RUN_QTO"
+            (run_qto / "results").mkdir(parents=True)
+            (run_qto / "logs").mkdir(parents=True)
+            (run_qto / "results" / "5_1_grt.odb").write_bytes(b"GRT_ODB")
+            (run_qto / "results" / "5_2_drt_entry_stamp.json").write_text(
+                json.dumps({"command": "detailed_route", "called": True, "run_id": "RUN_QTO"})
+            )
+            (run_qto / "logs" / "5_2_route.log").write_text("CR2G_DRT_ENTERED detailed_route run_id=RUN_QTO\n")
+            substage_log = run_qto / "substage_log.jsonl"
+            substage_rows = [
+                {"run_id": "RUN_QTO", "substage": "grt", "status": 0, "elapsed_s": 12.4,
+                 "timeout_s": 600.0, "timed_out": False, "artificial_timeout": False, "termination_reason": "completed"},
+                {"run_id": "RUN_QTO", "substage": "drt", "status": 124, "elapsed_s": 1200.2,
+                 "timeout_s": 1200.0, "timed_out": True, "artificial_timeout": False, "termination_reason": "budget_timeout"},
+            ]
+            substage_log.write_text("\n".join(map(json.dumps, substage_rows)) + "\n")
+            tdir_qto = Path(tmp) / "reports_qualified_drt_timeout"
+            tdir_qto.mkdir()
+            (tdir_qto / "ppa.json").write_text(json.dumps({"orfs_status": "fail", "orfs_fail_stage": "route"}))
+            (tdir_qto / "route.json").write_text(json.dumps({
+                "status": "timeout",
+                "total_violations": None,
+                "grt_status": 0,
+                "grt_completed": True,
+                "drt_status": 124,
+                "drt_entered": True,
+                "drt_entry_evidence": "5_2_drt_entry_stamp.json+5_2_route.log",
+                "drt_timeout_s": 1200.0,
+                "drt_elapsed_s": 1200.2,
+                "drt_timed_out": True,
+                "termination_reason": "drt_budget_timeout",
+                "artificial_timeout": False,
+                "completed": False,
+                "route_stage_status": 124,
+                "run_tag": "RUN_QTO",
+                "backend_run": "RUN_QTO",
+            }))
+            out_to = parse_reports_directory(tdir_qto, run_dir=run_qto)
             self.assertEqual(out_to.route_state, CheckState.TIMEOUT)
+            self.assertTrue(out_to.on_disk_drt_timeout_verified)
+            self.assertTrue(out_to.qualified_drt_timeout)
             self.assertEqual(out_to.strict_verdict, StrictSignoffVerdict.DIRTY)
             t_to = out_to.to_training_targets()
             self.assertEqual(t_to["route_fail"], 1.0)
             self.assertEqual(t_to["route_fail_valid"], 1.0)
+            original_substage_log = substage_log.read_text()
+            substage_log.write_text(original_substage_log.replace('"RUN_QTO"', '"RUN_FOREIGN"'))
+            mismatched = parse_reports_directory(tdir_qto, run_dir=run_qto)
+            self.assertEqual(mismatched.to_training_targets()["route_fail_valid"], 0.0)
+            substage_log.write_text(original_substage_log)
+            (run_qto / "logs" / "5_2_route.log").write_text("CR2G_DRT_ENTERED detailed_route\n")
+            unbound = parse_reports_directory(tdir_qto, run_dir=run_qto)
+            self.assertEqual(unbound.to_training_targets()["route_fail_valid"], 0.0)
             self.assertEqual(t_to["route_timeout"], 1.0)
+            self.assertEqual(t_to["route_timeout_valid"], 1.0)
+
+            # Case 2e: ASAP7 route-transfer cohort (`route=clean`, `drc=skipped`, `lvs=skipped`) ->
+            #          `route_fail=0, valid=1`, `signoff_drc_fail_valid=0`, `strict_verdict=UNVERIFIED`!
+            adir = Path(tmp) / "reports_asap7_clean"
+            adir.mkdir()
+            (adir / "ppa.json").write_text(json.dumps({"orfs_status": "complete"}))
+            (adir / "route.json").write_text(json.dumps({
+                "status": "clean",
+                "total_violations": 0,
+                "final_route_drc_rpt_present": True,
+                "final_route_drc_violations": 0,
+                "completed": True,
+                "route_stage_status": 0,
+            }))
+            (adir / "drc.json").write_text(json.dumps({"status": "skipped"}))
+            (adir / "lvs.json").write_text(json.dumps({"status": "skipped"}))
+            out_a7 = parse_reports_directory(adir)
+            self.assertEqual(out_a7.route_state, CheckState.CLEAN)
+            self.assertEqual(out_a7.drc_state, CheckState.SKIPPED)
+            self.assertEqual(out_a7.lvs_state, CheckState.SKIPPED)
+            self.assertEqual(out_a7.strict_verdict, StrictSignoffVerdict.UNVERIFIED)
+            t_a7 = out_a7.to_training_targets()
+            self.assertEqual(t_a7["route_fail"], 0.0)
+            self.assertEqual(t_a7["route_fail_valid"], 1.0)
+            self.assertEqual(t_a7["signoff_drc_fail_valid"], 0.0)
+            self.assertEqual(t_a7["strict_signoff_pass"], 0.0)
 
             # Case 3: Missing reports must NOT fabricate `route_fail = 0, valid = 1`
             mdir = Path(tmp) / "reports_empty"
@@ -547,6 +731,135 @@ class TestAuditP0P1Regressions(unittest.TestCase):
                     Path(bind_tc.tech_lef_path),
                     strict=True,
                 )
+
+    # ------------------------------------------------------------------
+    # Round-3 P0: 1s self-exit 124 under 1200s budget, stamp-only without log,
+    #             cross-run stamp mismatch, and completed route with `drt_entered=False`
+    # ------------------------------------------------------------------
+    def test_r3_p0_drt_self_exit_124_stamp_only_and_drt_entered_false_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+
+            # 1. Exact Round-3 P0 counterexample:
+            #    Process ran for ONLY 1.0 s and self-exited 124 under a configured 1,200 s budget ->
+            #    MUST be rejected (`qualified_drt_timeout=False`, `route_fail_valid=0.0`), BOTH when
+            #    `drt_timed_out=False` AND even if `drt_timed_out=True` is spoofed with 1s elapsed!
+            for label, extra_fields in (
+                ("self_exit_124_1s", {"drt_timed_out": False, "termination_reason": "drt_nonzero_exit_124"}),
+                ("spoofed_timer_1s", {"drt_timed_out": True, "termination_reason": "drt_budget_timeout"}),
+                ("full_time_no_timer", {"drt_elapsed_s": 1205.0, "drt_timed_out": False, "termination_reason": "drt_nonzero_exit_124"}),
+            ):
+                rdir = base / f"r_{label}"
+                rdir.mkdir()
+                (rdir / "ppa.json").write_text(json.dumps({"orfs_status": "fail", "orfs_fail_stage": "route"}))
+                rt_payload = {
+                    "status": "timeout",
+                    "grt_status": 0,
+                    "grt_completed": True,
+                    "drt_status": 124,
+                    "drt_entered": True,
+                    "drt_entry_evidence": "5_2_drt_entry_stamp.json+5_2_route.log",
+                    "drt_timeout_s": 1200.0,
+                    "drt_elapsed_s": 1.0,
+                    "artificial_timeout": False,
+                    "completed": False,
+                    "route_stage_status": 124,
+                    "run_tag": "RUN_SELF124",
+                    "backend_run": "RUN_SELF124",
+                }
+                rt_payload.update(extra_fields)
+                (rdir / "route.json").write_text(json.dumps(rt_payload))
+                out = parse_reports_directory(rdir)
+                self.assertFalse(out.qualified_drt_timeout, f"{label} should NOT qualify as DRT timeout")
+                self.assertEqual(out.to_training_targets()["route_fail_valid"], 0.0, f"{label} must stay masked")
+
+            # 2. Stamp-only (`5_2_drt_entry_stamp.json` WITHOUT `5_2_route.log`) on disk & in JSON -> REJECTED!
+            run_stamp_only = base / "RUN_STAMP_ONLY"
+            (run_stamp_only / "results").mkdir(parents=True)
+            (run_stamp_only / "reports_orfs").mkdir(parents=True)
+            (run_stamp_only / "results" / "5_1_grt.odb").write_bytes(b"GRT")
+            (run_stamp_only / "results" / "5_2_drt_entry_stamp.json").write_text(
+                json.dumps({"command": "detailed_route", "called": True, "run_id": "RUN_STAMP_ONLY"})
+            )
+            (run_stamp_only / "reports_orfs" / "5_route_drc.rpt").write_text("")
+            rdir_so = base / "reports_stamp_only"
+            rdir_so.mkdir()
+            (rdir_so / "ppa.json").write_text(json.dumps({"orfs_status": "complete"}))
+            (rdir_so / "route.json").write_text(json.dumps({
+                "status": "clean",
+                "total_violations": 0,
+                "completed": True,
+                "drt_completed": True,
+                "grt_status": 0,
+                "grt_completed": True,
+                "drt_status": 0,
+                "drt_entered": True,
+                "drt_entry_evidence": "5_2_drt_entry_stamp.json",
+                "final_route_drc_rpt_present": True,
+                "final_route_drc_violations": 0,
+                "run_tag": "RUN_STAMP_ONLY",
+                "backend_run": "RUN_STAMP_ONLY",
+            }))
+            out_so = parse_reports_directory(rdir_so, run_dir=run_stamp_only)
+            self.assertFalse(out_so.drt_entered)
+            self.assertEqual(out_so.route_state, CheckState.UNVERIFIED)
+            self.assertEqual(out_so.to_training_targets()["route_fail_valid"], 0.0)
+
+            # 3. Cross-run stamp mismatch (`RUN_FOREIGN` stamp inside `RUN_CURRENT` directory) -> REJECTED!
+            run_mm = base / "RUN_CURRENT"
+            (run_mm / "results").mkdir(parents=True)
+            (run_mm / "logs").mkdir(parents=True)
+            (run_mm / "results" / "5_1_grt.odb").write_bytes(b"GRT")
+            (run_mm / "results" / "5_2_drt_entry_stamp.json").write_text(
+                json.dumps({"command": "detailed_route", "called": True, "run_id": "RUN_FOREIGN"})
+            )
+            (run_mm / "logs" / "5_2_route.log").write_text("CR2G_DRT_ENTERED detailed_route run_id=RUN_FOREIGN\n")
+            rdir_mm = base / "reports_run_mm"
+            rdir_mm.mkdir()
+            (rdir_mm / "ppa.json").write_text(json.dumps({"orfs_status": "fail", "orfs_fail_stage": "route"}))
+            (rdir_mm / "route.json").write_text(json.dumps({
+                "status": "timeout",
+                "grt_status": 0,
+                "grt_completed": True,
+                "drt_status": 124,
+                "drt_entered": True,
+                "drt_entry_evidence": "5_2_drt_entry_stamp.json+5_2_route.log",
+                "drt_timeout_s": 1200.0,
+                "drt_elapsed_s": 1201.0,
+                "drt_timed_out": True,
+                "termination_reason": "drt_budget_timeout",
+                "artificial_timeout": False,
+                "completed": False,
+                "route_stage_status": 124,
+                "run_tag": "RUN_CURRENT",
+                "backend_run": "RUN_CURRENT",
+            }))
+            out_mm = parse_reports_directory(rdir_mm, run_dir=run_mm)
+            self.assertFalse(out_mm.drt_entered)
+            self.assertIn("route_run_id_mismatch", out_mm.blockers)
+            self.assertFalse(out_mm.qualified_drt_timeout)
+            self.assertEqual(out_mm.to_training_targets()["route_fail_valid"], 0.0)
+
+            # 4. Completed route (`status="clean"` or `"fail"`, `completed=True`) with explicit `drt_entered=False` -> REJECTED!
+            for st_val, viols in (("clean", 0), ("fail", 9)):
+                rdir_f = base / f"reports_completed_drt_false_{st_val}"
+                rdir_f.mkdir()
+                (rdir_f / "ppa.json").write_text(json.dumps({"orfs_status": "complete"}))
+                (rdir_f / "route.json").write_text(json.dumps({
+                    "status": st_val,
+                    "total_violations": viols,
+                    "final_route_drc_rpt_present": True,
+                    "final_route_drc_violations": viols,
+                    "completed": True,
+                    "drt_completed": True,
+                    "drt_entered": False,
+                    "route_stage_status": 0,
+                }))
+                out_f = parse_reports_directory(rdir_f)
+                self.assertFalse(out_f.drt_entered)
+                self.assertEqual(out_f.route_state, CheckState.UNVERIFIED)
+                self.assertIn("drt_entry_not_verified", out_f.blockers)
+                self.assertEqual(out_f.to_training_targets()["route_fail_valid"], 0.0)
 
 
 if __name__ == "__main__":

@@ -55,6 +55,21 @@ class TestCrossR2GContracts(unittest.TestCase):
         d_exhausted = decide_stage3_triage(StageRiskAssessment(0.35, 0.60, -0.8, 2), cfg)
         self.assertEqual(d_exhausted.action, TriageAction.ESCALATE_RTL_REWRITE_L3)
 
+    def test_stage3_risk_decrease_with_positive_slack_does_not_trigger_backend_repair(self) -> None:
+        # Replay the placement receipt of the matched mul8 development case.
+        result = decide_stage3_triage(StageRiskAssessment(
+            r_topo=0.3407726287841797, r_place=0.3054971396923065,
+            pred_slack_fo4=4.0045952796936035, pred_topo_slack_fo4=4.062918186187744,
+            backend_attempts_used=0,
+        ))
+        self.assertLess(result.stage_belief_shift, 0)
+        self.assertEqual(result.action, TriageAction.CONTINUE_TO_SIGNOFF)
+
+        mild_deficit = decide_stage3_triage(StageRiskAssessment(0.22, 0.24, -0.4, 0))
+        severe_deficit = decide_stage3_triage(StageRiskAssessment(0.22, 0.24, -2.0, 0))
+        self.assertEqual(mild_deficit.action, TriageAction.BACKEND_REPAIR_L1_L2)
+        self.assertEqual(severe_deficit.action, TriageAction.CONTINUE_TO_SIGNOFF)
+
     def test_distilled_funnel_dedup_and_inflation_screening(self) -> None:
         cands = [
             FunnelCandidatePrediction("c1", "h1", "wl_a", pred_route_risk=0.20, pred_area_inflation_ratio=1.35, synth_area_ge=90.0, pred_slack_fo4=3.0),
