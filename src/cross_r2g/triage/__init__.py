@@ -7,6 +7,13 @@ from .calibrator import (
     evaluate_subset_metrics,
     select_observation_threshold,
 )
+from .local_feedback import (
+    RegionBoundarySpec,
+    build_local_feedback_tcl,
+    extract_local_region_feedback,
+    normalize_local_feedback_payload,
+    propose_mux_shift_action,
+)
 from .policy import (
     CounterfactualArmOutcome,
     StageRiskAssessment,
@@ -19,16 +26,21 @@ from .policy import (
 
 __all__ = [
     "CounterfactualArmOutcome",
+    "RegionBoundarySpec",
     "ReplayTrajectoryRecord",
     "StageRiskAssessment",
     "TriageAction",
     "TriageDecision",
     "TriageThresholds",
+    "build_local_feedback_tcl",
     "check_calibration_eligibility",
     "clopper_pearson_one_sided_upper_bound",
     "decide_stage3_triage",
     "evaluate_paired_action_arms",
     "evaluate_replay_with_profile_breakdown",
     "evaluate_subset_metrics",
+    "extract_local_region_feedback",
+    "normalize_local_feedback_payload",
+    "propose_mux_shift_action",
     "select_observation_threshold",
 ]
