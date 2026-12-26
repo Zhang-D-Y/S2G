@@ -1,0 +1,31 @@
+{
+  "schema": "s2g.alu-timing-stress-contracts.v1",
+  "frozen_at": "2026-10-14",
+  "purpose": "Prequalify a timing-stressed contract for the A2/A3 question after the floorplan pilot (alu-stress-contracts-v1) qualified no contract. Only the virtual-clock period in constraints.sdc changes; IO delays, drive, load, floorplan (C0: 70x70 um core, density 0.40), tools, seed and corner are unchanged.",
+  "invariance_check": "Synthesis mapping does not read the SDC, so every job must reproduce its C0 synthesis area and fingerprint exactly and report synthesis slack = C0 slack - (6.0 - period) within 1e-6 ns; any violation voids the pilot.",
+  "reference_period_ns": 6.0,
+  "periods_ns": [5.75, 5.625, 5.5],
+  "excluded": "5.25 ns and below leave zero synthesis-promotable configurations in the C0 tables for both designs (computed before freezing), so the shared promotion rule could never move the search incumbent.",
+  "sample": {
+    "seed": 20261015,
+    "always": ["__golden__", "routed_optimum_C0", "synthesis_rule_best_C0"],
+    "promotable_random": 16,
+    "negative_synthesis_slack_random": 4,
+    "repeats": ["__golden__", "first_sampled_promotable"],
+    "promotable_definition": "under period P: C0 synthesis metrics with slack shifted by -(6.0 - P); functional and mapped PASS, slack >= 0, changed fingerprint, area >= 0.5% below the raw golden"
+  },
+  "selection_rule": {
+    "scope": "chosen independently per design; each design is a separate comparison",
+    "order": [5.75, 5.625, 5.5],
+    "choose": "the first (mildest) period satisfying every condition",
+    "conditions": [
+      "the synthesis invariance check holds for every job",
+      "the raw golden is routed ACCEPTED with detailed_route_extraction",
+      "at least 20 configurations of the full C0 table are promotable at this period",
+      "both repeat pairs match their main runs exactly",
+      "no unresolved or timed-out outcome among the sampled jobs",
+      "routed rejection rate among sampled promotable configurations is within [0.15, 0.60]"
+    ],
+    "otherwise": "report that no period qualifies for that design; do not add periods after seeing results"
+  }
+}

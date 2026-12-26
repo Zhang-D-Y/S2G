@@ -8,6 +8,7 @@ Only source modules, configuration templates, benchmark fixtures, platform rules
 
 ```text
 CrossR2G/
+├── S2G/                            # Specification workflow, typed rewrite pilot, fixtures and their own tests
 ├── configs/
 │   ├── paths.example.json          # External toolchain & agent-r2g path template (copy to paths.local.json)
 │   ├── pdk_tiers.json              # Multi-PDK signoff tiers & reference cell anchors (gf180/sky130hd/sky130hs/nangate45/asap7)
@@ -47,3 +48,15 @@ CrossR2G/
 PYTHONPATH=src python3 scripts/doctor.py
 PYTHONPATH=src /path/to/r2g-env/pyenvs/r2g-graph/bin/python -m unittest discover -s tests -v
 ```
+
+## S2G workflow
+
+The [S2G component](S2G/README.md) includes the spec-to-GDS CLI and the earlier RTL rewrite pilot. Its package and frozen experiment formats stay separate from `cross_r2g`. Run these commands from the CrossR2G root. The launcher keeps paths relative to your working directory.
+
+```bash
+python3 scripts/run_s2g.py spec-check S2G/spec2gds/examples/adder8/spec.json
+python3 scripts/run_s2g.py doctor --context S2G/spec2gds/configs/local-nangate45.json
+(cd S2G/spec2gds && python3 -m unittest discover -s tests)
+```
+
+After relocating a checkout, update the explicit tool and project paths in `S2G/spec2gds/configs/local-nangate45.json` before initializing new runs. Preserve the original paths and digests in historical receipts.

@@ -6,6 +6,7 @@ docs/
 !/runs/.gitkeep
 /checkpoints/
 configs/paths.local.json
+/.local/
 *.tar.gz
 *.tgz
 *.zip

@@ -10,7 +10,7 @@ The library already uses implicit body/power conventions for standard cells with
 Qualification is executable and stores hashes:
 
 ```bash
-cd /data1/zhangdy/S2G/spec2gds
+cd /data1/zhangdy/CrossR2G/S2G/spec2gds
 /usr/bin/python3 scripts/qualify_lvs.py \
   --run runs/mul8-smoke-fixed-001/candidates/c0000/run-000 \
   --context configs/local-nangate45.json --out runs/my-new-lvs-qualification
